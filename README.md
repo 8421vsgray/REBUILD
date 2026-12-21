@@ -8,7 +8,6 @@ Use Python 3.11 and a CUDA-enabled PyTorch installation for training. Run the fo
 
 ```bash
 python -m pip install -r requirements.txt
-python -m pip install --no-build-isolation -e ./solver/FASTNEWTON
 python tools/validation_runtime.py
 ```
 
@@ -53,7 +52,7 @@ The learning rate warmup (`warmup_epochs`) and the initial phase of diagonal sup
 
 ## Correspondence refinement
 
-For each direction, STRIDE initializes a batch coupling at `I / B` and takes projected gradient steps on the structural GW objective. [FASTNEWTON](solver/FASTNEWTON/) projects each update onto nonnegative matrices with row and column sums of `1 / B`. The resulting coupling is scaled by `B` for cross-view supervision.
+For each direction, STRIDE initializes a batch coupling at `I / B` and takes projected gradient steps on the structural GW objective. The [semismooth Newton solver](solver/) projects each update onto nonnegative matrices with row and column sums of `1 / B`. The resulting coupling is scaled by `B` for cross-view supervision.
 
 All five configurations initialize the projection solver independently at each step. If either direction has off-diagonal mass at or below 0.001, or a projection fails without a usable coupling, training uses diagonal supervision for the rest of that epoch. See [the shared transport settings](pseudolabel/_config.py) for the defaults.
 
@@ -68,11 +67,11 @@ To inspect all resolved dataset and transport settings in Python, use `configura
 ```bash
 python -m pip install -r requirements-test.txt
 python -m unittest discover -s tests -v
-(cd solver/FASTNEWTON && python -m unittest discover -s tests -v)
+python -m unittest discover -s solver/tests -v
 ```
 
 ## Acknowledgements and third-party attribution
 
-The training and data-loading code descends from [CorreGen](https://github.com/XLearning-SCU/2026-ICLR-CorreGen). The GW training design was reconstructed with reference to [STRIDE](https://github.com/8421vsgray/STRIDE). The Euclidean transport solver is [FASTNEWTON](https://github.com/8421vsgray/FASTNEWTON), with its source provenance recorded in the checked-in solver package.
+The training and data-loading code descends from [CorreGen](https://github.com/XLearning-SCU/2026-ICLR-CorreGen). The GW training design was reconstructed with reference to [STRIDE](https://github.com/8421vsgray/STRIDE). The [projection implementation](solver/) includes regression tests against the original solver.
 
 See [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) for attribution and licensing status. This repository does not include the datasets.

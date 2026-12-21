@@ -10,7 +10,7 @@ import main_train
 import engine_train
 from engine_train import train_one_epoch
 from model import CorreGenBaselineModel
-from solver.fastnewton_adapter import FastNewtonEuclideanProjector
+from solver import EuclideanProjector
 
 
 class TinyViews(Dataset):
@@ -41,7 +41,6 @@ class TrainingIntegrationTests(unittest.TestCase):
     @staticmethod
     def _stride_args(start_rectify_epoch=0):
         return SimpleNamespace(
-            algorithm="stride_gw",
             print_this_epoch=False,
             print_freq=1,
             start_rectify_epoch=start_rectify_epoch,
@@ -53,7 +52,7 @@ class TrainingIntegrationTests(unittest.TestCase):
             init="diagonal",
             steps=3,
             step_size=0.05,
-            solver={"backend": "fastnewton", "relative_tol": 1.0e-3, "max_iter": 50},
+            solver={"relative_tol": 1.0e-3, "max_iter": 50},
         )
 
     @staticmethod
@@ -178,17 +177,13 @@ class TrainingIntegrationTests(unittest.TestCase):
                 projector=object(),
             )
 
-    def test_fastnewton_yaml_is_accepted_and_drot_fields_are_rejected(self):
-        config = main_train.load_config_file(
-            main_train.resolve_config_path("config/scene15.yaml")
-        )
-        self.assertEqual(config["solver"]["backend"], "fastnewton")
-        with self.assertRaisesRegex(ValueError, "drot.*removed"):
-            main_train._validate_standard_config(
-                {**config, "solver": {"backend": "drot", "rho": 2.0, "eps": 1e-6, "max_iter": 100}}
-            )
+    def test_projection_options_are_validated(self):
+        config = main_train.load_config_file(main_train.resolve_config_path("config/scene15.yaml"))
+        self.assertNotIn("backend", config["solver"])
+        with self.assertRaisesRegex(ValueError, "Unknown solver"):
+            main_train._validate_standard_config({**config, "solver": {"method": "unknown"}})
         mixed = copy.deepcopy(config)
-        mixed["solver"]["rho"] = 2.0
+        mixed["solver"]["max_iter"] = 0
         with self.assertRaises(ValueError):
             main_train._validate_standard_config(mixed)
 
@@ -229,11 +224,9 @@ class TrainingIntegrationTests(unittest.TestCase):
         )
         before = {name: value.detach().clone() for name, value in model.state_dict().items()}
         optimizer = torch.optim.SGD(model.parameters(), lr=1.0e-3)
-        projector = FastNewtonEuclideanProjector(
+        projector = EuclideanProjector(
             relative_tolerance=1.0e-4, max_iterations=50
         )
-        if not projector.available:
-            self.skipTest(f"FASTNEWTON is not installed: {projector.backend_error}")
         args = self._stride_args(start_rectify_epoch=0)
         loader = DataLoader(TinyViews(), batch_size=7, shuffle=False)
         train_one_epoch(

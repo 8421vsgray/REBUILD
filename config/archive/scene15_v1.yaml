@@ -1,5 +1,4 @@
 config_version: 1
-algorithm: stride_gw
 dataset: Scene15
 data_path: dataset
 data_norm: standard
@@ -26,11 +25,10 @@ m_ratio: 0.8
 device: cuda:0
 seed: 1
 num_runs: 1
-output_dir: output/rebuild_scene15_mr08_fastnewton
+output_dir: output/scene15_v1
 init: diagonal
 steps: 3
 step_size: 0.05
 solver:
-  backend: fastnewton
   relative_tol: 1.0e-4
   max_iter: 200

@@ -1,6 +1,5 @@
 """Export a fixed Scene15 feature batch after 20 epochs of diagonal supervision."""
 
-
 from __future__ import annotations
 
 import hashlib
@@ -12,14 +11,12 @@ from pathlib import Path
 import torch
 
 
-REBUILD = Path(__file__).resolve().parents[3]
+REBUILD = Path(__file__).resolve().parents[2]
 RUN_DIR = REBUILD / "output" / "benchmarks" / "scene15_mr08_e20_s1"
 
 
 def sha256_tensor(tensor: torch.Tensor) -> str:
-    return hashlib.sha256(
-        tensor.detach().cpu().contiguous().numpy().tobytes()
-    ).hexdigest()
+    return hashlib.sha256(tensor.detach().cpu().contiguous().numpy().tobytes()).hexdigest()
 
 
 def main() -> None:
@@ -64,9 +61,7 @@ def main() -> None:
     dataset_train, dataset_test = load_dataset(args)
     args.n_sample = len(dataset_train)
     args.n_sample_test = len(dataset_test)
-    data_loader_train, data_loader_test = build_data_loaders(
-        dataset_train, dataset_test, args
-    )
+    data_loader_train, data_loader_test = build_data_loaders(dataset_train, dataset_test, args)
 
     model = STRIDEModel(
         n_views=args.n_views,
@@ -146,7 +141,9 @@ def main() -> None:
         "p": [value.detach().cpu().float() for value in p],
         "z_t": [value.detach().cpu().float() for value in z_t],
         "p_normalized": [torch.nn.functional.normalize(value, dim=1).cpu().float() for value in p],
-        "z_t_normalized": [torch.nn.functional.normalize(value, dim=1).cpu().float() for value in z_t],
+        "z_t_normalized": [
+            torch.nn.functional.normalize(value, dim=1).cpu().float() for value in z_t
+        ],
         "indices": torch.arange(args.batch_size, dtype=torch.long),
     }
     bundle_path = RUN_DIR / "real_batch_000.pt"

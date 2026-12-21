@@ -1,3 +1,3 @@
 # Archived configurations
 
-These YAML files are retained as historical experiment configurations. They are not the five canonical defaults in the repository root. Their recorded values, including any older solver iteration limits, are preserved to avoid rewriting historical experiments. Current canonical configs use `solver.max_iter: 200`.
+These files preserve the earlier experiment settings. The Scene15 v1 preset retains its original projection tolerance and warm start. The solver is built into the project, so the preset no longer needs a solver identifier.

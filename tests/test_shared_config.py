@@ -30,14 +30,14 @@ class SharedConfigTests(unittest.TestCase):
                 raw = yaml.safe_load(path.read_text())
                 self.assertFalse(raw.keys() & _config.FIELDS)
                 cfg = load_config_file(path)
-                self.assertEqual(cfg["algorithm"], "stride_gw")
+                self.assertNotIn("algorithm", cfg)
                 self.assertEqual(cfg["init"], "diagonal")
                 self.assertEqual(
                     cfg["prior_gate"], dict(lock=True, lockmass=0.001, on_projection_failure=True)
                 )
                 self.assertEqual(
                     cfg["solver"],
-                    dict(backend="fastnewton", relative_tol=0.001, max_iter=200, warm_start=False),
+                    dict(relative_tol=0.001, max_iter=200, warm_start=False),
                 )
                 self.assertFalse(projector_from_solver_config(cfg["solver"]).warm_start)
                 self.assertFalse(_config.compact(cfg).keys() & _config.FIELDS)
@@ -68,7 +68,7 @@ class SharedConfigTests(unittest.TestCase):
         self.assertEqual(_config.compact(cfg)["prior_gate"], gate)
 
     def test_archived_v1_keeps_its_original_behavior(self):
-        cfg = load_config_file(CONFIG / "archive" / "Scene15_MR08_FASTNEWTON.yaml")
+        cfg = load_config_file(CONFIG / "archive" / "scene15_v1.yaml")
         self.assertNotIn("prior_gate", cfg)
         self.assertTrue(projector_from_solver_config(cfg["solver"]).warm_start)
         self.assertEqual(cfg["solver"]["relative_tol"], 1e-4)
@@ -208,14 +208,11 @@ class SharedConfigTests(unittest.TestCase):
 
     def test_original_model_and_projector_imports(self):
         from model import CorreGenBaselineModel, OursModel, STRIDEModel
-        from solver import DykstraProjector, FastNewtonProjector, build_projector
-        from solver.fastnewton_adapter import FastNewtonEuclideanProjector
-        from solver.reference_projection import DykstraEuclideanProjector
+        from solver import EuclideanProjector, build_projector
 
         self.assertIs(CorreGenBaselineModel, STRIDEModel)
         self.assertIs(OursModel, STRIDEModel)
-        self.assertIs(FastNewtonEuclideanProjector, FastNewtonProjector)
-        self.assertIs(DykstraEuclideanProjector, DykstraProjector)
+        self.assertIsInstance(build_projector({}), EuclideanProjector)
         self.assertIs(projector_from_solver_config, build_projector)
 
     def test_baseline_defaults_are_omitted_but_overrides_are_saved(self):
@@ -260,3 +257,9 @@ class SharedConfigTests(unittest.TestCase):
                     saved = load_config_file(path / f"seed_{seed}" / "config_effective.yaml")
                     self.assertEqual(saved["seed"], seed)
                 self.assertIn("ACC = 51.50(0.50)", (path / "log_summary.txt").read_text())
+
+    def test_unsupported_legacy_selectors_fail(self):
+        with self.assertRaisesRegex(ValueError, "Unsupported legacy projection"):
+            self.load_with(solver={"backend": "unknown"})
+        with self.assertRaisesRegex(ValueError, "Unknown legacy training"):
+            self.load_with(algorithm="unknown")

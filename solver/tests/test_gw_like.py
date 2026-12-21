@@ -2,7 +2,7 @@ import unittest
 
 import torch
 
-from benchmarks.gw_like import generate_gw_like, gw_candidate
+from solver.benchmarks.gw_like import generate_gw_like, gw_candidate
 
 
 class GWLikeTests(unittest.TestCase):

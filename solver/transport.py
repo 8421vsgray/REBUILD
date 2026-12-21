@@ -1,12 +1,12 @@
-"""Euclidean projection of square transport plans with FASTNEWTON."""
+"""Stateful Euclidean transport projection for iterative GW refinement."""
 
 from __future__ import annotations
 
-import importlib
 from typing import Any, Optional
 
 import torch
 
+from .projection import project
 from .projection_interface import (
     ProjectionDiagnostics,
     ProjectionResult,
@@ -20,7 +20,7 @@ def _diagnostics_for_status(
     plan: torch.Tensor,
     *,
     iterations: int = 0,
-    backend_status: str = "",
+    solver_status: str = "",
     optimality_verified: bool = False,
 ) -> ProjectionDiagnostics:
     minimum = float(plan.min().item()) if plan.numel() else float("nan")
@@ -32,13 +32,13 @@ def _diagnostics_for_status(
         float("inf"),
         float("inf"),
         float("inf"),
-        backend_status,
+        solver_status,
         bool(optimality_verified),
     )
 
 
-class FastNewtonProjector(TransportProjector):
-    """Project uniform square candidates with the installed FASTNEWTON API."""
+class EuclideanProjector(TransportProjector):
+    """Project onto the uniform transport polytope and validate both marginals."""
 
     def __init__(
         self,
@@ -68,23 +68,9 @@ class FastNewtonProjector(TransportProjector):
             raise ValueError("warm_start must be boolean")
         self.warm_start = warm_start
         self.solver_options = dict(solver_options or {})
-        self._backend = None
-        self._backend_error: Optional[BaseException] = None
         self._dual_warm_start = None
         self._active_warm_start = None
         self._last_info: dict[str, Any] = {}
-        try:
-            self._backend = importlib.import_module("fastnewton")
-        except (ImportError, OSError) as error:
-            self._backend_error = error
-
-    @property
-    def available(self) -> bool:
-        return self._backend is not None
-
-    @property
-    def backend_error(self) -> Optional[BaseException]:
-        return self._backend_error
 
     @property
     def last_info(self) -> dict[str, Any]:
@@ -134,8 +120,7 @@ class FastNewtonProjector(TransportProjector):
         if candidate.shape != (row_marginal.numel(), col_marginal.numel()):
             return self._invalid_result(candidate, "invalid_input")
         if not all(
-            torch.isfinite(value).all().item()
-            for value in (candidate, row_marginal, col_marginal)
+            torch.isfinite(value).all().item() for value in (candidate, row_marginal, col_marginal)
         ):
             self.reset_state()
             return self._invalid_result(candidate, "numerical_failure")
@@ -147,8 +132,6 @@ class FastNewtonProjector(TransportProjector):
             return self._invalid_result(candidate, "invalid_input")
         if candidate.dtype != row_marginal.dtype or candidate.dtype != col_marginal.dtype:
             return self._invalid_result(candidate, "invalid_input")
-        if self._backend is None:
-            return self._invalid_result(candidate, "not_verified")
 
         options: dict[str, Any] = {
             "relative_tol": self.relative_tolerance,
@@ -164,15 +147,16 @@ class FastNewtonProjector(TransportProjector):
             options["active_warm_start"] = self._active_warm_start
 
         try:
-            plan, info = self._backend.project(candidate, **options)
+            plan, info = project(candidate, **options)
         except Exception as error:
             self.reset_state()
-            self._backend_error = error
-            return self._invalid_result(candidate, "numerical_failure")
+            result = self._invalid_result(candidate, "numerical_failure")
+            self._last_info = {"error": str(error)}
+            return result
 
         info = dict(info)
         self._last_info = info
-        backend_status = str(info.get("status", "unknown"))
+        solver_status = str(info.get("status", "unknown"))
         iterations = int(info.get("iterations", 0))
         if not isinstance(plan, torch.Tensor) or plan.shape != candidate.shape:
             self.reset_state()
@@ -183,7 +167,7 @@ class FastNewtonProjector(TransportProjector):
                     "infeasible_output",
                     candidate.detach(),
                     iterations=iterations,
-                    backend_status=backend_status,
+                    solver_status=solver_status,
                 ),
             )
         plan = plan.detach().to(device=candidate.device, dtype=candidate.dtype)
@@ -194,7 +178,7 @@ class FastNewtonProjector(TransportProjector):
             atol=self.absolute_tolerance,
             rtol=self.relative_tolerance,
         )
-        if backend_status not in {"verified", "feasible_only"} or feasibility.status != "success":
+        if solver_status not in {"verified", "feasible_only"} or feasibility.status != "success":
             self.reset_state()
             self._last_info = info
             return ProjectionResult(
@@ -203,7 +187,7 @@ class FastNewtonProjector(TransportProjector):
                     "failed",
                     plan,
                     iterations=iterations,
-                    backend_status=backend_status,
+                    solver_status=solver_status,
                 ),
             )
 
@@ -215,7 +199,7 @@ class FastNewtonProjector(TransportProjector):
             self._dual_warm_start = None
             self._active_warm_start = None
         optimality_verified = bool(info.get("optimality_verified", False))
-        status = "success" if backend_status == "verified" else "feasible_only"
+        status = "success" if solver_status == "verified" else "feasible_only"
         return ProjectionResult(
             plan,
             ProjectionDiagnostics(
@@ -226,10 +210,7 @@ class FastNewtonProjector(TransportProjector):
                 feasibility.col_abs_residual,
                 feasibility.row_relative_residual,
                 feasibility.col_relative_residual,
-                backend_status,
+                solver_status,
                 optimality_verified,
             ),
         )
-
-
-FastNewtonEuclideanProjector = FastNewtonProjector

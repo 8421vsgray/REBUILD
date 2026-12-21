@@ -144,7 +144,7 @@ class DataProtocolTests(unittest.TestCase):
         self.assertEqual(parsed["view_indices"], [1, 0])
         self.assertEqual(parsed["num_runs"], 5)
         self.assertEqual(parsed["start_rectify_epoch"], 20)
-        self.assertEqual(parsed["solver"]["backend"], "fastnewton")
+        self.assertNotIn("backend", parsed["solver"])
 
     def test_run_output_directory_is_seeded_and_non_overwriting(self):
         with tempfile.TemporaryDirectory() as output_dir:

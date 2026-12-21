@@ -2,7 +2,7 @@ import unittest
 
 import torch
 
-from solver.reference_projection import DykstraEuclideanProjector
+from solver.benchmarks.reference_projection import DykstraEuclideanProjector
 from solver.projection_interface import validate_transport_plan
 
 

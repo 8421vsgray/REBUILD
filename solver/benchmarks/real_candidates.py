@@ -34,7 +34,7 @@ def candidates_from_reference_transports(prepared, transports, *, step_size: flo
 
 
 def first_candidate(prepared, *, step_size: float = 0.05):
-    """Build X_0 without invoking FASTNEWTON."""
+    """Build the initial unprojected GW candidate."""
     return gw_candidate(
         prepared["initial_transport"],
         prepared["d_source"],

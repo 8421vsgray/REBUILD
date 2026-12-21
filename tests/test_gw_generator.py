@@ -199,11 +199,9 @@ class GWGeneratorTests(unittest.TestCase):
                 RecordingProjector(),
             )
 
-    def test_removed_drot_backend_is_rejected_explicitly(self):
-        with self.assertRaisesRegex(ValueError, "drot.*removed"):
-            projector_from_solver_config(
-                {"backend": "drot", "rho": 3.0, "eps": 1e-7, "max_iter": 1234}
-            )
+    def test_unrecognized_options_are_rejected(self):
+        with self.assertRaisesRegex(ValueError, "Unknown projection options"):
+            projector_from_solver_config({"unknown": 1, "max_iter": 10})
 
     def test_first_projection_failure_returns_diagonal_last_valid(self):
         pseudo_labels, diagnostics = generate_gw_targets(
@@ -321,14 +319,12 @@ class GWGeneratorTests(unittest.TestCase):
                 )
 
     @unittest.skipUnless(HAS_CVXPY, "cvxpy is not installed")
-    def test_fastnewton_projection_matches_cvxpy_at_small_sizes(self):
-        from solver.fastnewton_adapter import FastNewtonEuclideanProjector
+    def test_euclidean_projection_matches_cvxpy_at_small_sizes(self):
+        from solver import EuclideanProjector
 
-        projector = FastNewtonEuclideanProjector(
+        projector = EuclideanProjector(
             relative_tolerance=1.0e-3, max_iterations=200
         )
-        if not projector.available:
-            self.skipTest(f"FASTNEWTON is not installed: {projector.backend_error}")
         torch.manual_seed(29)
         for batch_size in (2, 4, 8):
             with self.subTest(batch_size=batch_size):

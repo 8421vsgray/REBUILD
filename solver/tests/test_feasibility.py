@@ -1,7 +1,7 @@
 import unittest
 import torch
 
-from fastnewton import project
+from solver import project
 
 
 class FeasibilityTests(unittest.TestCase):

@@ -1,6 +1,6 @@
 import torch
 
-from .projection_interface import (
+from solver.projection_interface import (
     ProjectionDiagnostics,
     ProjectionResult,
     TransportProjector,

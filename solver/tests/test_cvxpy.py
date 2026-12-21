@@ -2,9 +2,9 @@ import unittest
 
 import torch
 
-from benchmarks.cvxpy_reference import solve_reference
-from benchmarks.gw_like import candidate_sequence, generate_gw_like, gw_candidate
-from fastnewton import kkt_diagnostics, project
+from solver.benchmarks.cvxpy_reference import solve_reference
+from solver.benchmarks.gw_like import candidate_sequence, generate_gw_like, gw_candidate
+from solver import kkt_diagnostics, project
 
 
 try:

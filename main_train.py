@@ -28,6 +28,7 @@ from configuration import (
 from dataset_loader import load_dataset
 from engine_train import train_one_epoch
 from model import STRIDEModel
+from pseudolabel._config import uses_gw
 from solver import build_projector
 
 warnings.filterwarnings("ignore")
@@ -145,9 +146,7 @@ def train_one_seed(args, state_logger):
     )
 
     model = model.to(device)
-    projector = None
-    if args.algorithm == "stride_gw":
-        projector = build_projector(args.solver)
+    projector = build_projector(args.solver) if uses_gw(args) else None
     optimizer = torch.optim.AdamW(
         model.parameters(), lr=args.lr, weight_decay=args.weight_decay, betas=(0.9, 0.99)
     )

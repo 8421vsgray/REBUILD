@@ -33,6 +33,7 @@ _BASELINE_DEFAULTS = {
 }
 MAX_BATCH_SIZE = 2000
 SUPPORTED_CONFIG_FIELDS = gw_config.FIELDS | {
+    "algorithm",
     "alignment_diagnostics",
     "batch_size",
     "beta",
@@ -102,6 +103,17 @@ _GW_KEYS = {"gw_steps": "steps", "gw_step_size": "step_size"}
 
 def _normalize_keys(values):
     values = dict(values)
+    # Accept identifiers from earlier experiment snapshots only at the input boundary.
+    if values.get("algorithm") == "stride_gw":
+        values.pop("algorithm")
+    elif "algorithm" in values and values["algorithm"] != "corregen_baseline":
+        raise ValueError("Unknown legacy training algorithm")
+    options = values.get("solver")
+    if isinstance(options, dict) and "backend" in options:
+        options = dict(options)
+        if str(options.pop("backend")).lower() != "fastnewton":
+            raise ValueError("Unsupported legacy projection method")
+        values["solver"] = options
     for key, internal in _GW_KEYS.items():
         if key in values:
             if internal in values and values[internal] != values[key]:
@@ -196,9 +208,7 @@ def get_args_parser(*, defaults=True):
     ):
         parser.add_argument("--" + name, type=dtype, help=argparse.SUPPRESS)
     parser.add_argument("--encoder_dim", type=list, nargs="+", help=argparse.SUPPRESS)
-    parser.add_argument(
-        "--algorithm", choices=["corregen_baseline", "stride_gw"], help=argparse.SUPPRESS
-    )
+    parser.add_argument("--algorithm", help=argparse.SUPPRESS)
     if defaults:
         # Preserve the original entry point for runs without a dataset file.
         parser.set_defaults(
@@ -232,7 +242,6 @@ def get_args_parser(*, defaults=True):
             print_freq=5,
             start_epoch=0,
             save_ckpt=False,
-            algorithm="corregen_baseline",
             start_rectify_epoch=20,
             **_BASELINE_DEFAULTS,
         )
@@ -296,7 +305,7 @@ def _validate_standard_config(configs):
         if field in configs and configs[field] is not None:
             if not 0.0 <= float(configs[field]) < 1.0:
                 raise ValueError("{} must be in [0, 1)".format(field))
-    if configs.get("algorithm", "stride_gw") == "stride_gw" and n_views != 2:
+    if configs.get("algorithm") is None and n_views != 2:
         raise ValueError("STRIDE requires exactly two views")
     for option in ("epochs", "num_runs", "print_freq"):
         if option in configs and (not _is_integer(configs[option]) or configs[option] < 1):
@@ -440,7 +449,7 @@ def export_settings(args):
     """Use the public YAML schema for logs and reproducible per-seed snapshots."""
     settings = gw_config.compact(vars(args))
     settings = {k: v for k, v in settings.items() if k in SUPPORTED_CONFIG_FIELDS and v is not None}
-    if getattr(args, "algorithm", None) == "stride_gw":
+    if gw_config.uses_gw(args):
         for key, default in _BASELINE_DEFAULTS.items():
             if settings.get(key) == default:
                 del settings[key]

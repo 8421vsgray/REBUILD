@@ -4,7 +4,7 @@ from pathlib import Path
 import torch
 from model import STRIDEModel
 from solver import build_projector
-from pseudolabel._config import diagonal_prior
+from pseudolabel._config import diagonal_prior, uses_gw
 from torch.utils.data import DataLoader
 from utils import MetricLogger, SmoothedValue, InfoBuffer
 from evaluation import evaluate, update_infoBuffer
@@ -35,13 +35,13 @@ def train_one_epoch(
         data_loader = enumerate(data_loader_train)
 
     training_phase = {"rectify": epoch < args.start_rectify_epoch}
-    is_stride_gw = getattr(args, "algorithm", "corregen_baseline") == "stride_gw"
+    refine_correspondences = uses_gw(args)
     training_state = {"mmt": args.momentum, "rho": args.rho, "dist": None}
     prior = diagonal_prior(getattr(args, "prior_gate", None))
-    epoch_prior_locked = False
-    epoch_prior_lock_reason = None
+    diagonal_fallback = False
+    fallback_reason = None
     alignment_diagnostics = _start_alignment_diagnostics(args, epoch)
-    if is_stride_gw and projector is None:
+    if refine_correspondences and projector is None:
         projector = build_projector(args.solver)
     model.train(True)
     optimizer.zero_grad()
@@ -57,27 +57,27 @@ def train_one_epoch(
             samples[i] = samples[i].to(device, non_blocking=True)
 
         with torch.autocast("cuda", enabled=False):
-            if is_stride_gw:
-                z, p, z_t = model.compute_training_features(
+            if refine_correspondences:
+                online_embeddings, predictions, target_embeddings = model.compute_training_features(
                     samples, momentum=training_state["mmt"], update_target=True
                 )
-                batch_size = z[0].shape[0]
+                batch_size = online_embeddings[0].shape[0]
                 identity = torch.eye(
-                    batch_size, dtype=z[0].dtype, device=z[0].device
+                    batch_size, dtype=online_embeddings[0].dtype, device=online_embeddings[0].device
                 )
                 if training_phase["rectify"]:
-                    inter_targets = [identity, identity]
+                    cross_view_targets = [identity, identity]
                 else:
-                    if prior.enabled and epoch_prior_locked:
-                        inter_targets = [identity, identity]
+                    if prior.enabled and diagonal_fallback:
+                        cross_view_targets = [identity, identity]
                         if args.print_this_epoch:
-                            metric_logger.update(epoch_prior_lock=1.0)
+                            metric_logger.update(diagonal_fallback=1.0)
                     else:
                         try:
                             with torch.no_grad():
                                 generated_targets, gw_diagnostics = generate_bidirectional_gw_targets(
-                                    p,
-                                    z_t,
+                                    predictions,
+                                    target_embeddings,
                                     {
                                         "init": args.init,
                                         "steps": args.steps,
@@ -90,23 +90,23 @@ def train_one_epoch(
                                 )
                         except GWProjectionFailure as error:
                             if prior.enabled and prior.fallback_on_failure:
-                                epoch_prior_locked = True
-                                epoch_prior_lock_reason = "projection_failure"
-                                inter_targets = [identity, identity]
+                                diagonal_fallback = True
+                                fallback_reason = "projection_failure"
+                                cross_view_targets = [identity, identity]
                                 print(
-                                    "Epoch {} prior_gate=lock reason={} error={}".format(
+                                    "Epoch {} diagonal fallback reason={} error={}".format(
                                         epoch,
-                                        epoch_prior_lock_reason,
+                                        fallback_reason,
                                         error,
                                     )
                                 )
                             else:
                                 raise
                         else:
-                            p12_offdiag = float(
+                            forward_off_diagonal_mass = float(
                                 gw_diagnostics["P12"]["non_diagonal_mass"]
                             )
-                            p21_offdiag = float(
+                            reverse_off_diagonal_mass = float(
                                 gw_diagnostics["P21"]["non_diagonal_mass"]
                             )
                             for direction in ("P12", "P21"):
@@ -123,34 +123,34 @@ def train_one_epoch(
                                         )
                                     )
                             if prior.enabled:
-                                if not epoch_prior_locked and min(
-                                    p12_offdiag, p21_offdiag
+                                if not diagonal_fallback and min(
+                                    forward_off_diagonal_mass, reverse_off_diagonal_mass
                                 ) <= prior.minimum_off_diagonal_mass:
-                                    epoch_prior_locked = True
-                                    epoch_prior_lock_reason = "low_diffusion"
+                                    diagonal_fallback = True
+                                    fallback_reason = "low_diffusion"
                                     print(
-                                        "Epoch {} prior_gate=lock reason={} "
+                                        "Epoch {} diagonal fallback reason={} "
                                         "p12_offdiag={:.6g} p21_offdiag={:.6g} "
                                         "tol={:.6g}".format(
                                             epoch,
-                                            epoch_prior_lock_reason,
-                                            p12_offdiag,
-                                            p21_offdiag,
+                                            fallback_reason,
+                                            forward_off_diagonal_mass,
+                                            reverse_off_diagonal_mass,
                                             prior.minimum_off_diagonal_mass,
                                         )
                                     )
-                            if epoch_prior_locked:
-                                inter_targets = [identity, identity]
+                            if diagonal_fallback:
+                                cross_view_targets = [identity, identity]
                             else:
-                                inter_targets = [
+                                cross_view_targets = [
                                     generated_targets["P12"],
                                     generated_targets["P21"],
                                 ]
                             if args.print_this_epoch:
                                 metric_logger.update(
-                                    p12_offdiag=p12_offdiag,
-                                    p21_offdiag=p21_offdiag,
-                                    epoch_prior_lock=float(epoch_prior_locked),
+                                    forward_off_diagonal_mass=forward_off_diagonal_mass,
+                                    reverse_off_diagonal_mass=reverse_off_diagonal_mass,
+                                    diagonal_fallback=float(diagonal_fallback),
                                 )
                 if alignment_diagnostics is not None:
                     if training_phase["rectify"]:
@@ -164,7 +164,7 @@ def train_one_epoch(
                             gw_executed=False,
                             prior_locked=False,
                         )
-                    elif epoch_prior_locked:
+                    elif diagonal_fallback:
                         _record_alignment_batch(
                             alignment_diagnostics,
                             idx,
@@ -181,12 +181,12 @@ def train_one_epoch(
                             idx,
                             id1,
                             id2,
-                            inter_targets[0],
-                            inter_targets[1],
+                            cross_view_targets[0],
+                            cross_view_targets[1],
                             gw_executed=True,
                             prior_locked=False,
                         )
-                loss = model.loss_from_training_features(z, p, z_t, inter_targets)
+                loss = model.loss_from_training_features(online_embeddings, predictions, target_embeddings, cross_view_targets)
             else:
                 dist = None
                 if epoch > args.start_guide_epoch:
@@ -214,9 +214,9 @@ def train_one_epoch(
     if alignment_diagnostics is not None:
         _save_alignment_diagnostics(alignment_diagnostics, epoch, args)
 
-    if not is_stride_gw and epoch == args.start_guide_epoch:
+    if not refine_correspondences and epoch == args.start_guide_epoch:
         update_infoBuffer(infolist, model, data_loader_train, device, args, epoch, 'init')
-    elif not is_stride_gw and epoch > args.start_guide_epoch:
+    elif not refine_correspondences and epoch > args.start_guide_epoch:
         update_infoBuffer(infolist, model, data_loader_train, device, args, epoch, 'guide')
 
     if args.print_this_epoch:

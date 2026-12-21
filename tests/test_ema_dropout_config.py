@@ -89,7 +89,7 @@ class EmaDropoutConfigTests(unittest.TestCase):
         for name in sorted(expected):
             with self.subTest(config=name):
                 config = main_train.load_config_file(config_dir / name)
-                self.assertEqual(config["solver"]["backend"], "fastnewton")
+                self.assertNotIn("backend", config["solver"])
                 self.assertEqual(config["solver"]["max_iter"], 200)
                 self.assertEqual(config["num_runs"], 5)
 

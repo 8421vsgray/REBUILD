@@ -98,13 +98,11 @@ def project(
     )
     info.update(certificate)
     if failed and raise_on_failure:
-        raise ProjectionFailure(
-            "FASTNEWTON failed to compute a feasible projection"
-        )
+        raise ProjectionFailure("No feasible transport plan was found")
     if return_info:
         return transport, info
     if failed:
         raise ProjectionFailure(
-            "FASTNEWTON projection failed. Set return_info=True for diagnostics."
+            "Euclidean projection failed. Set return_info=True for diagnostics."
         )
     return transport

@@ -107,9 +107,6 @@ def gw_gradient(
 
 def _projector_parameters(projector: TransportProjector) -> dict[str, Any]:
     return {
-        "backend": projector.__class__.__name__,
-        "rho": getattr(projector, "rho", None),
-        "eps": getattr(projector, "solver_eps", None),
         "relative_tol": getattr(projector, "relative_tolerance", None),
         "max_iter": getattr(projector, "max_iterations", None),
         "warm_start": getattr(projector, "warm_start", None),

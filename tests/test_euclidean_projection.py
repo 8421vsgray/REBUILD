@@ -1,31 +1,27 @@
 import unittest
+from unittest.mock import patch
 
 import torch
 
 from pseudolabel.gw import generate_bidirectional_gw_targets, projector_from_solver_config
-from solver.fastnewton_adapter import FastNewtonEuclideanProjector
+from solver import EuclideanProjector
 from solver.projection_interface import ProjectionDiagnostics, ProjectionResult
 
 
-class FastNewtonAdapterTests(unittest.TestCase):
-    def test_factory_uses_independent_fastnewton_options(self):
-        projector = projector_from_solver_config(
-            {"backend": "fastnewton", "relative_tol": 1.0e-3, "max_iter": 50}
-        )
-        self.assertIsInstance(projector, FastNewtonEuclideanProjector)
+class EuclideanProjectionTests(unittest.TestCase):
+    def test_projection_tolerance_and_iteration_limit(self):
+        projector = projector_from_solver_config({"relative_tol": 1.0e-3, "max_iter": 50})
+        self.assertIsInstance(projector, EuclideanProjector)
         self.assertEqual(projector.max_iterations, 50)
         self.assertEqual(projector.relative_tolerance, 1.0e-3)
 
-    def test_factory_rejects_removed_drot_backend(self):
-        with self.assertRaisesRegex(ValueError, "drot.*removed"):
-            projector_from_solver_config(
-                {"backend": "drot", "rho": 2.0, "eps": 1.0e-6, "max_iter": 50}
-            )
+    def test_projection_options_are_strict(self):
+        with self.assertRaisesRegex(ValueError, "Unknown projection options"):
+            projector_from_solver_config({"method": "unknown"})
 
-    def test_factory_forwards_fastnewton_warm_start_setting(self):
+    def test_explicit_warm_start_setting(self):
         projector = projector_from_solver_config(
             {
-                "backend": "fastnewton",
                 "relative_tol": 1.0e-3,
                 "max_iter": 50,
                 "warm_start": False,
@@ -34,7 +30,7 @@ class FastNewtonAdapterTests(unittest.TestCase):
         self.assertFalse(projector.warm_start)
 
     def test_warm_state_is_reused_then_cleared_after_failure(self):
-        class FakeBackend:
+        class ProjectionStub:
             def __init__(self):
                 self.calls = []
 
@@ -46,39 +42,35 @@ class FastNewtonAdapterTests(unittest.TestCase):
                     return plan, {
                         "status": "verified",
                         "iterations": 2,
-                        "dual_state": (torch.zeros(candidate.shape[0]), torch.zeros(candidate.shape[0])),
+                        "dual_state": (
+                            torch.zeros(candidate.shape[0]),
+                            torch.zeros(candidate.shape[0]),
+                        ),
                         "active_state": torch.ones_like(candidate, dtype=torch.bool),
                         "optimality_verified": True,
                     }
                 return plan, {"status": "failed", "iterations": 3}
 
-        projector = FastNewtonEuclideanProjector()
-        projector._backend = FakeBackend()
+        projector = EuclideanProjector()
+        stub = ProjectionStub()
         candidate = torch.randn(7, 7)
         marginal = torch.full((7,), 1.0 / 7.0)
-        first = projector.project(candidate, marginal, marginal)
-        self.assertEqual(first.diagnostics.status, "success")
-        second = projector.project(candidate, marginal, marginal)
+        with patch("solver.transport.project", side_effect=stub.project):
+            first = projector.project(candidate, marginal, marginal)
+            self.assertEqual(first.diagnostics.status, "success")
+            second = projector.project(candidate, marginal, marginal)
         self.assertEqual(second.diagnostics.status, "failed")
         self.assertIsNone(projector._dual_warm_start)
         self.assertIsNone(projector._active_warm_start)
-        self.assertIn("dual_warm_start", projector._backend.calls[1])
+        self.assertIn("dual_warm_start", stub.calls[1])
 
     def test_uniform_projection_and_p_normalization(self):
-        projector = FastNewtonEuclideanProjector(
-            relative_tolerance=1.0e-3, max_iterations=50
-        )
-        if not projector.available:
-            self.skipTest(f"FASTNEWTON is not installed: {projector.backend_error}")
+        projector = EuclideanProjector(relative_tolerance=1.0e-3, max_iterations=50)
         for batch_size in (7, 32, 512):
             with self.subTest(batch_size=batch_size):
                 torch.manual_seed(100 + batch_size)
                 if batch_size == 512:
-                    # A dense random 512x512 matrix is a documented
-                    # difficult path for FASTNEWTON.  Use a structured
-                    # GW-like/near-diagonal candidate for the normal
-                    # projection contract test; failure handling is tested
-                    # separately by the backend's own suite.
+                    # Use a near-diagonal GW candidate at the training batch size.
                     candidate = torch.eye(batch_size) * 0.1
                     candidate = candidate + 0.01 * torch.randn(batch_size, batch_size)
                 else:
@@ -98,11 +90,7 @@ class FastNewtonAdapterTests(unittest.TestCase):
                 projector.reset_state()
 
     def test_two_directions_reset_warm_state_and_return_row_stochastic_labels(self):
-        projector = FastNewtonEuclideanProjector(
-            relative_tolerance=1.0e-3, max_iterations=50
-        )
-        if not projector.available:
-            self.skipTest(f"FASTNEWTON is not installed: {projector.backend_error}")
+        projector = EuclideanProjector(relative_tolerance=1.0e-3, max_iterations=50)
         torch.manual_seed(20261020)
         predictions = [torch.randn(7, 8), torch.randn(7, 6)]
         targets = [torch.randn(7, 5), torch.randn(7, 9)]

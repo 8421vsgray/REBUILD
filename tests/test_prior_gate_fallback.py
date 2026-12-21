@@ -47,7 +47,6 @@ class PriorGateFallbackTests(unittest.TestCase):
         optimizer = torch.optim.SGD(model.parameters(), lr=1.0e-3)
         loader = DataLoader(TinyViews(size=21), batch_size=7, shuffle=False)
         args = SimpleNamespace(
-            algorithm="stride_gw",
             print_this_epoch=False,
             print_freq=1,
             start_rectify_epoch=0,
@@ -59,7 +58,7 @@ class PriorGateFallbackTests(unittest.TestCase):
             init="diagonal",
             steps=3,
             step_size=0.05,
-            solver={"backend": "fastnewton", "relative_tol": 1.0e-3, "max_iter": 50},
+            solver={"relative_tol": 1.0e-3, "max_iter": 50},
             prior_gate={"lock": True, "lockmass": 0.2},
         )
 

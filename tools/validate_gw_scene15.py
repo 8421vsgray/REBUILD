@@ -1,4 +1,4 @@
-"""Run the standalone GW+FASTNEWTON generator on one real Scene15 batch."""
+"""Validate bidirectional GW refinement on a Scene15 batch."""
 
 from __future__ import annotations
 

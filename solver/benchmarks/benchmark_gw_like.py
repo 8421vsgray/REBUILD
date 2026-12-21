@@ -8,8 +8,8 @@ import statistics
 
 import torch
 
-from benchmarks.gw_like import generate_gw_like, gw_candidate
-from fastnewton import project
+from solver.benchmarks.gw_like import generate_gw_like, gw_candidate
+from solver import project
 
 
 def timed_projection(matrix, repeats: int, warmups: int):

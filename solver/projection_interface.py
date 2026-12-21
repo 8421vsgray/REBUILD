@@ -13,7 +13,7 @@ class ProjectionDiagnostics:
     col_abs_residual: float
     row_relative_residual: float
     col_relative_residual: float
-    backend_status: str = ""
+    solver_status: str = ""
     optimality_verified: bool = False
 
 
@@ -30,13 +30,25 @@ def validate_transport_plan(
     atol: float = 1e-6,
     rtol: float = 1e-3,
 ) -> ProjectionDiagnostics:
-    """Recompute feasibility diagnostics without trusting a backend status."""
+    """Measure nonnegativity and marginal residuals directly from the plan."""
     if plan.ndim != 2:
-        return ProjectionDiagnostics("invalid_input", 0, float("nan"), float("inf"), float("inf"), float("inf"), float("inf"))
+        return ProjectionDiagnostics(
+            "invalid_input", 0, float("nan"), float("inf"), float("inf"), float("inf"), float("inf")
+        )
     if plan.shape != (row_marginal.numel(), col_marginal.numel()):
-        return ProjectionDiagnostics("invalid_input", 0, float("nan"), float("inf"), float("inf"), float("inf"), float("inf"))
+        return ProjectionDiagnostics(
+            "invalid_input", 0, float("nan"), float("inf"), float("inf"), float("inf"), float("inf")
+        )
     if not all(torch.isfinite(value).all().item() for value in (plan, row_marginal, col_marginal)):
-        return ProjectionDiagnostics("numerical_failure", 0, float("nan"), float("inf"), float("inf"), float("inf"), float("inf"))
+        return ProjectionDiagnostics(
+            "numerical_failure",
+            0,
+            float("nan"),
+            float("inf"),
+            float("inf"),
+            float("inf"),
+            float("inf"),
+        )
     if torch.any(plan < -atol) or torch.any(row_marginal <= 0) or torch.any(col_marginal <= 0):
         status = "infeasible_output" if torch.any(plan < -atol) else "invalid_input"
     else:
@@ -63,7 +75,7 @@ def validate_transport_plan(
 
 
 class TransportProjector:
-    """Backend-neutral transport projection contract."""
+    """Interface for projecting a candidate onto prescribed transport marginals."""
 
     def project(
         self,

@@ -4,30 +4,36 @@ import torch
 
 
 class SemismoothNewtonProjector:
+    """Solve the dual projection problem with an active-set Newton iteration.
+
+    The dual potentials u and v recover the primal plan as [X - u[:, None]
+    - v[None, :]]_+. Fixing the final entry of v removes the additive gauge.
+    """
+
     @staticmethod
     @torch.no_grad()
     def _dykstra_projection(matrix, marginal, max_iter, tol):
         """Apply Dykstra corrections for row sums, column sums and nonnegativity."""
         x = matrix
         n = x.shape[0]
-        corr_row = torch.zeros_like(x)
-        corr_col = torch.zeros_like(x)
-        corr_nonneg = torch.zeros_like(x)
+        row_correction = torch.zeros_like(x)
+        column_correction = torch.zeros_like(x)
+        nonnegativity_correction = torch.zeros_like(x)
         target = torch.as_tensor(marginal, dtype=x.dtype, device=x.device)
         iterations = 0
         for iteration in range(max(int(max_iter), 1)):
             iterations = iteration + 1
-            y = x + corr_row
+            y = x + row_correction
             x_next = y + ((target - y.sum(dim=1)) / float(n))[:, None]
-            corr_row = y - x_next
+            row_correction = y - x_next
 
-            y = x_next + corr_col
+            y = x_next + column_correction
             x_next = y + ((target - y.sum(dim=0)) / float(n))[None, :]
-            corr_col = y - x_next
+            column_correction = y - x_next
 
-            y = x_next + corr_nonneg
+            y = x_next + nonnegativity_correction
             x = y.clamp_min(0.0)
-            corr_nonneg = y - x
+            nonnegativity_correction = y - x
             residual = torch.maximum(
                 (x.sum(dim=1) - target).abs().amax(),
                 (x.sum(dim=0) - target).abs().amax(),
@@ -38,16 +44,16 @@ class SemismoothNewtonProjector:
 
     @staticmethod
     @torch.no_grad()
-    def _componentwise_newton_direction(
-        x, target, u, v, active, row_residual, col_residual
-    ):
+    def _componentwise_newton_direction(x, u, v, support, row_residual, col_residual):
         """Fix one dual gauge per connected component of the active support."""
         n = x.shape[0]
-        active_cpu = active.to(dtype=torch.bool).detach().cpu()
-        row_to_cols = [torch.nonzero(active_cpu[i], as_tuple=False).flatten().tolist()
-                       for i in range(n)]
-        col_to_rows = [torch.nonzero(active_cpu[:, j], as_tuple=False).flatten().tolist()
-                       for j in range(n)]
+        support_cpu = support.to(dtype=torch.bool).detach().cpu()
+        row_to_cols = [
+            torch.nonzero(support_cpu[i], as_tuple=False).flatten().tolist() for i in range(n)
+        ]
+        col_to_rows = [
+            torch.nonzero(support_cpu[:, j], as_tuple=False).flatten().tolist() for j in range(n)
+        ]
         seen_rows = [False] * n
         seen_cols = [False] * n
         components = []
@@ -76,44 +82,45 @@ class SemismoothNewtonProjector:
         delta_u = torch.zeros_like(u)
         delta_v = torch.zeros_like(v)
         for rows, cols in components:
-            ridx = torch.as_tensor(rows, dtype=torch.long, device=x.device)
-            cidx = torch.as_tensor(cols, dtype=torch.long, device=x.device)
-            fixed_col = cidx[-1:]
-            free_col = cidx[:-1]
-            row_degree = active.index_select(0, ridx).sum(dim=1)
-            inv_row_degree = row_degree.reciprocal()
-            if free_col.numel() > 0:
-                block = active.index_select(0, ridx).index_select(1, free_col)
-                col_degree = active.index_select(0, ridx).index_select(1, cidx).sum(dim=0)
-                schur = torch.diag(col_degree[:-1]) - (
-                    block.t() * inv_row_degree[None, :]
-                ) @ block
-                rhs = col_residual.index_select(0, free_col) - block.t() @ (
-                    inv_row_degree * row_residual.index_select(0, ridx)
+            row_indices = torch.as_tensor(rows, dtype=torch.long, device=x.device)
+            column_indices = torch.as_tensor(cols, dtype=torch.long, device=x.device)
+            # Keep the last column potential fixed within each component.
+            free_columns = column_indices[:-1]
+            row_degree = support.index_select(0, row_indices).sum(dim=1)
+            inverse_row_degree = row_degree.reciprocal()
+            if free_columns.numel() > 0:
+                block = support.index_select(0, row_indices).index_select(1, free_columns)
+                col_degree = (
+                    support.index_select(0, row_indices).index_select(1, column_indices).sum(dim=0)
                 )
-                chol, info = torch.linalg.cholesky_ex(schur, check_errors=False)
+                schur = (
+                    torch.diag(col_degree[:-1]) - (block.t() * inverse_row_degree[None, :]) @ block
+                )
+                rhs = col_residual.index_select(0, free_columns) - block.t() @ (
+                    inverse_row_degree * row_residual.index_select(0, row_indices)
+                )
+                cholesky_factor, info = torch.linalg.cholesky_ex(schur, check_errors=False)
                 if not bool((info == 0).all()):
                     return None
-                dv = torch.linalg.solve_triangular(
-                    chol.t(),
-                    torch.linalg.solve_triangular(chol, rhs[:, None], upper=False),
+                column_step = torch.linalg.solve_triangular(
+                    cholesky_factor.t(),
+                    torch.linalg.solve_triangular(cholesky_factor, rhs[:, None], upper=False),
                     upper=True,
                 ).squeeze(1)
-                delta_v[free_col] = dv
-                delta_u[ridx] = inv_row_degree * (
-                    row_residual.index_select(0, ridx) - block @ dv
+                delta_v[free_columns] = column_step
+                delta_u[row_indices] = inverse_row_degree * (
+                    row_residual.index_select(0, row_indices) - block @ column_step
                 )
             else:
-                delta_u[ridx] = inv_row_degree * row_residual.index_select(0, ridx)
-            # fixed_col remains zero, selecting one gauge per component
-            del fixed_col
+                delta_u[row_indices] = inverse_row_degree * row_residual.index_select(
+                    0, row_indices
+                )
         return delta_u, delta_v
 
     @staticmethod
     @torch.no_grad()
     def _solve_schur_cg(
-        active,
-        row_degree,
+        support,
         col_degree,
         inverse_row_degree,
         rhs,
@@ -121,37 +128,37 @@ class SemismoothNewtonProjector:
         max_iter=24,
     ):
         """Solve the reduced Schur system by matrix-free conjugate gradients."""
-        n = active.shape[0]
+        n = support.shape[0]
         m = n - 1
         if m <= 0:
             return rhs.new_zeros((0,))
-        edge_rows, edge_cols = torch.nonzero(active[:, :-1] > 0.0, as_tuple=True)
+        edge_rows, edge_cols = torch.nonzero(support[:, :-1] > 0.0, as_tuple=True)
         edge_cols = edge_cols.to(dtype=torch.long)
         edge_rows = edge_rows.to(dtype=torch.long)
 
         def matvec(value):
-            row_acc = torch.zeros(n, dtype=value.dtype, device=value.device)
-            row_acc.scatter_add_(0, edge_rows, value.index_select(0, edge_cols))
-            weighted = inverse_row_degree * row_acc
-            col_acc = torch.zeros(m, dtype=value.dtype, device=value.device)
-            col_acc.scatter_add_(0, edge_cols, weighted.index_select(0, edge_rows))
-            return col_degree[:-1] * value - col_acc + float(ridge) * value
+            row_sums = torch.zeros(n, dtype=value.dtype, device=value.device)
+            row_sums.scatter_add_(0, edge_rows, value.index_select(0, edge_cols))
+            weighted = inverse_row_degree * row_sums
+            column_sums = torch.zeros(m, dtype=value.dtype, device=value.device)
+            column_sums.scatter_add_(0, edge_cols, weighted.index_select(0, edge_rows))
+            return col_degree[:-1] * value - column_sums + float(ridge) * value
 
         result = torch.zeros_like(rhs)
         residual = rhs - matvec(result)
         direction = residual.clone()
-        denom = torch.dot(direction, direction).clamp_min(torch.finfo(rhs.dtype).eps)
+        residual_norm_sq = torch.dot(direction, direction).clamp_min(torch.finfo(rhs.dtype).eps)
         for _ in range(max(int(max_iter), 1)):
-            hess_direction = matvec(direction)
-            step = denom / torch.dot(direction, hess_direction).clamp_min(
+            schur_product = matvec(direction)
+            step = residual_norm_sq / torch.dot(direction, schur_product).clamp_min(
                 torch.finfo(rhs.dtype).eps
             )
             result = result + step * direction
-            residual = residual - step * hess_direction
-            next_denom = torch.dot(residual, residual)
-            beta = next_denom / denom.clamp_min(torch.finfo(rhs.dtype).eps)
+            residual = residual - step * schur_product
+            next_residual_norm_sq = torch.dot(residual, residual)
+            beta = next_residual_norm_sq / residual_norm_sq.clamp_min(torch.finfo(rhs.dtype).eps)
             direction = residual + beta * direction
-            denom = next_denom
+            residual_norm_sq = next_residual_norm_sq
         return result
 
     @staticmethod
@@ -186,7 +193,9 @@ class SemismoothNewtonProjector:
         n = matrix.shape[0]
         if n == 1:
             return matrix.new_full((1, 1), float(marginal)), {
-                "solver": "trivial", "iterations": 0, "relative_residual": 0.0,
+                "solver": "trivial",
+                "iterations": 0,
+                "relative_residual": 0.0,
                 "active_state": torch.ones_like(matrix, dtype=torch.bool),
             }
 
@@ -210,7 +219,8 @@ class SemismoothNewtonProjector:
         tol = target.abs().clamp_min(1.0e-12) * float(relative_tol)
         if affine.amin() >= -tol and affine_residual <= tol:
             return affine.clamp_min(0.0), {
-                "solver": "affine", "iterations": 0,
+                "solver": "affine",
+                "iterations": 0,
                 "relative_residual": float((affine_residual / target).detach().cpu()),
                 "active_state": (affine > 0.0).detach(),
             }
@@ -241,23 +251,20 @@ class SemismoothNewtonProjector:
         gauge_shift = v[-1].clone()
         u = u + gauge_shift
         v = v - gauge_shift
-        eye = (
-            torch.eye(n - 1, dtype=x.dtype, device=x.device)
-            if not sparse_schur else None
-        )
+        identity = torch.eye(n - 1, dtype=x.dtype, device=x.device) if not sparse_schur else None
         accepted = False
         final_plan = None
         final_residual = None
         componentwise_used = False
         permutation_fast_path = 0
-        active_predictor = None
+        initial_support = None
         if (
             active_warm_start is not None
             and tuple(active_warm_start.shape) == tuple(x.shape)
             and active_warm_start.device == x.device
             and active_warm_start.dtype == torch.bool
         ):
-            active_predictor = active_warm_start
+            initial_support = active_warm_start
 
         for iteration in range(max(int(max_iter), 1)):
             y = x - u[:, None] - v[None, :]
@@ -273,16 +280,14 @@ class SemismoothNewtonProjector:
                 break
 
             # Use the positive KKT support for the generalized Hessian.
-            active_bool = y > 0.0
-            if active_predictor is not None and iteration == 0:
+            support_mask = y > 0.0
+            if initial_support is not None and iteration == 0:
                 # Retain previous edges only within the KKT boundary band.
-                active_bool = active_bool | (
-                    active_predictor & (y >= -float(active_set_margin))
-                )
-            active = active_bool.to(dtype=x.dtype)
-            row_degree = active.sum(dim=1)
-            col_degree = active.sum(dim=0)
-            # An empty active row/column has no valid generalized Jacobian.
+                support_mask = support_mask | (initial_support & (y >= -float(active_set_margin)))
+            support = support_mask.to(dtype=x.dtype)
+            row_degree = support.sum(dim=1)
+            col_degree = support.sum(dim=0)
+            # A zero degree makes the reduced Newton system singular.
             if row_degree.amin() <= 0.0 or col_degree.amin() <= 0.0:
                 break
 
@@ -292,25 +297,20 @@ class SemismoothNewtonProjector:
                 permutation_fast_path += 1
                 continue
 
-            active_short = active[:, :-1]
+            reduced_support = support[:, :-1]
             inverse_row_degree = row_degree.reciprocal()
-            rhs = col_residual[:-1] - active_short.t() @ (
-                inverse_row_degree * row_residual
-            )
+            rhs = col_residual[:-1] - reduced_support.t() @ (inverse_row_degree * row_residual)
 
             # A disconnected support may require a separate gauge per component.
-            current_norm = row_residual.square().sum() + col_residual.square().sum()
-            best_u, best_v, best_norm = u, v, current_norm
+            residual_norm_sq = row_residual.square().sum() + col_residual.square().sum()
+            best_u, best_v, best_norm_sq = u, v, residual_norm_sq
             current_dual = SemismoothNewtonProjector._dual_objective(plan, u, v, target)
-            dual_limit = current_dual + float(dual_merit_tol) * (
-                1.0 + current_dual.abs()
-            )
+            dual_limit = current_dual + float(dual_merit_tol) * (1.0 + current_dual.abs())
             try:
                 # Use Cholesky for a positive definite Schur system and LU otherwise.
                 if sparse_schur:
-                    delta_v_short = SemismoothNewtonProjector._solve_schur_cg(
-                        active,
-                        row_degree,
+                    reduced_delta_v = SemismoothNewtonProjector._solve_schur_cg(
+                        support,
                         col_degree,
                         inverse_row_degree,
                         rhs,
@@ -318,39 +318,38 @@ class SemismoothNewtonProjector:
                         max_iter=sparse_schur_iters,
                     )
                 else:
-                    schur_core = torch.diag(col_degree[:-1]) - (
-                        active_short.t() * inverse_row_degree[None, :]
-                    ) @ active_short
-                    schur = schur_core + float(schur_ridge) * eye
-                    chol, chol_info = torch.linalg.cholesky_ex(schur, check_errors=False)
-                    if bool((chol_info == 0).all()):
-                        delta_v_short = torch.linalg.solve_triangular(
-                            chol.t(),
-                            torch.linalg.solve_triangular(chol, rhs[:, None], upper=False),
+                    schur_core = (
+                        torch.diag(col_degree[:-1])
+                        - (reduced_support.t() * inverse_row_degree[None, :]) @ reduced_support
+                    )
+                    schur = schur_core + float(schur_ridge) * identity
+                    cholesky_factor, cholesky_status = torch.linalg.cholesky_ex(
+                        schur, check_errors=False
+                    )
+                    if bool((cholesky_status == 0).all()):
+                        reduced_delta_v = torch.linalg.solve_triangular(
+                            cholesky_factor.t(),
+                            torch.linalg.solve_triangular(
+                                cholesky_factor, rhs[:, None], upper=False
+                            ),
                             upper=True,
                         ).squeeze(1)
                     else:
-                        delta_v_short = torch.linalg.solve(schur, rhs)
+                        reduced_delta_v = torch.linalg.solve(schur, rhs)
             except RuntimeError:
                 break
             delta_v = torch.zeros_like(v)
-            delta_v[:-1] = delta_v_short
-            delta_u = inverse_row_degree * (
-                row_residual - active_short @ delta_v_short
-            )
+            delta_v[:-1] = reduced_delta_v
+            delta_u = inverse_row_degree * (row_residual - reduced_support @ reduced_delta_v)
             if fast_full_step:
-                full_trial = (
-                    x
-                    - (u + delta_u)[:, None]
-                    - (v + delta_v)[None, :]
-                ).clamp_min(0.0)
+                full_trial = (x - (u + delta_u)[:, None] - (v + delta_v)[None, :]).clamp_min(0.0)
                 full_row = full_trial.sum(dim=1) - target
                 full_col = full_trial.sum(dim=0) - target
-                full_norm = full_row.square().sum() + full_col.square().sum()
+                full_norm_sq = full_row.square().sum() + full_col.square().sum()
                 full_dual = SemismoothNewtonProjector._dual_objective(
                     full_trial, u + delta_u, v + delta_v, target
                 )
-                full_ok = full_norm < current_norm
+                full_ok = full_norm_sq < residual_norm_sq
                 if dual_merit_guard:
                     full_ok = full_ok & (full_dual <= dual_limit)
                 if full_ok:
@@ -365,68 +364,66 @@ class SemismoothNewtonProjector:
             )
             trial_u = u[None, :] + alphas[:, None] * delta_u[None, :]
             trial_v = v[None, :] + alphas[:, None] * delta_v[None, :]
-            trial = (
-                x[None, :, :]
-                - trial_u[:, :, None]
-                - trial_v[:, None, :]
-            ).clamp_min(0.0)
+            trial = (x[None, :, :] - trial_u[:, :, None] - trial_v[:, None, :]).clamp_min(0.0)
             trial_row = trial.sum(dim=2) - target
             trial_col = trial.sum(dim=1) - target
-            trial_norms = trial_row.square().sum(dim=1) + trial_col.square().sum(dim=1)
+            trial_norms_sq = trial_row.square().sum(dim=1) + trial_col.square().sum(dim=1)
             trial_dual = 0.5 * trial.square().sum(dim=(1, 2)) + target * (
                 trial_u.sum(dim=1) + trial_v.sum(dim=1)
             )
-            acceptable = trial_norms < current_norm
+            acceptable = trial_norms_sq < residual_norm_sq
             if dual_merit_guard:
                 acceptable = acceptable & (trial_dual <= dual_limit)
             ranked_norms = torch.where(
-                acceptable, trial_norms, torch.full_like(trial_norms, float("inf"))
+                acceptable, trial_norms_sq, torch.full_like(trial_norms_sq, float("inf"))
             )
             best_index = ranked_norms.argmin()
-            candidate_norm = ranked_norms[best_index]
-            if candidate_norm < best_norm:
+            candidate_norm_sq = ranked_norms[best_index]
+            if candidate_norm_sq < best_norm_sq:
                 best_u = trial_u[best_index]
                 best_v = trial_v[best_index]
-                best_norm = candidate_norm
-            if best_norm >= current_norm:
+                best_norm_sq = candidate_norm_sq
+            if best_norm_sq >= residual_norm_sq:
                 component_direction = SemismoothNewtonProjector._componentwise_newton_direction(
-                    x, target, u, v, active, row_residual, col_residual
+                    x, u, v, support, row_residual, col_residual
                 )
                 if component_direction is None:
                     break
                 component_du, component_dv = component_direction
-                comp_trial_u = u[None, :] + alphas[:, None] * component_du[None, :]
-                comp_trial_v = v[None, :] + alphas[:, None] * component_dv[None, :]
-                comp_trial = (
-                    x[None, :, :]
-                    - comp_trial_u[:, :, None]
-                    - comp_trial_v[:, None, :]
+                component_trial_u = u[None, :] + alphas[:, None] * component_du[None, :]
+                component_trial_v = v[None, :] + alphas[:, None] * component_dv[None, :]
+                component_plan = (
+                    x[None, :, :] - component_trial_u[:, :, None] - component_trial_v[:, None, :]
                 ).clamp_min(0.0)
-                comp_row = comp_trial.sum(dim=2) - target
-                comp_col = comp_trial.sum(dim=1) - target
-                comp_norms = comp_row.square().sum(dim=1) + comp_col.square().sum(dim=1)
-                comp_dual = 0.5 * comp_trial.square().sum(dim=(1, 2)) + target * (
-                    comp_trial_u.sum(dim=1) + comp_trial_v.sum(dim=1)
+                component_row_residual = component_plan.sum(dim=2) - target
+                component_col_residual = component_plan.sum(dim=1) - target
+                component_norms_sq = component_row_residual.square().sum(
+                    dim=1
+                ) + component_col_residual.square().sum(dim=1)
+                component_objective = 0.5 * component_plan.square().sum(dim=(1, 2)) + target * (
+                    component_trial_u.sum(dim=1) + component_trial_v.sum(dim=1)
                 )
-                comp_acceptable = comp_norms < current_norm
+                component_accepted = component_norms_sq < residual_norm_sq
                 if dual_merit_guard:
-                    comp_acceptable = comp_acceptable & (comp_dual <= dual_limit)
-                comp_ranked = torch.where(
-                    comp_acceptable, comp_norms,
-                    torch.full_like(comp_norms, float("inf"))
+                    component_accepted = component_accepted & (component_objective <= dual_limit)
+                component_scores = torch.where(
+                    component_accepted,
+                    component_norms_sq,
+                    torch.full_like(component_norms_sq, float("inf")),
                 )
-                comp_index = comp_ranked.argmin()
-                if not torch.isfinite(comp_ranked[comp_index]):
+                component_index = component_scores.argmin()
+                if not torch.isfinite(component_scores[component_index]):
                     break
-                u = comp_trial_u[comp_index]
-                v = comp_trial_v[comp_index]
+                u = component_trial_u[component_index]
+                v = component_trial_v[component_index]
                 componentwise_used = True
             else:
                 u, v = best_u, best_v
 
         if accepted:
             return final_plan, {
-            "solver": "newton", "iterations": iteration + 1,
+                "solver": "newton",
+                "iterations": iteration + 1,
                 "relative_residual": float((final_residual / target).detach().cpu()),
                 "warm_started": warm_started,
                 "active_fraction": float((plan > 0.0).to(dtype=x.dtype).mean().detach().cpu()),
@@ -436,7 +433,7 @@ class SemismoothNewtonProjector:
                 "active_state": (plan > 0.0).detach(),
             }
 
-        # Retry a stalled Newton solve once with stronger regularization.
+        # Retry a stalled Newton solve with stronger regularization.
         if retry_with_stronger_ridge and float(schur_ridge) < 1.0e-2:
             if adaptive_ridge:
                 ridge_candidates = [
@@ -462,10 +459,11 @@ class SemismoothNewtonProjector:
                     sparse_schur_iters=sparse_schur_iters,
                     adaptive_ridge=False,
                 )
-                retry_is_feasible = (
-                    retry_stats["solver"] not in {"fallback", "projection_failure"}
-                    and float(retry_stats.get("relative_residual", float("inf")))
-                    <= float(relative_tol)
+                retry_is_feasible = retry_stats["solver"] not in {
+                    "fallback",
+                    "projection_failure",
+                } and float(retry_stats.get("relative_residual", float("inf"))) <= float(
+                    relative_tol
                 )
                 if retry_is_feasible:
                     retry_stats["solver"] = "newton_ridge_retry"
@@ -481,16 +479,18 @@ class SemismoothNewtonProjector:
         )
         # Mark the uniform fallback as failed so GW retains its last feasible plan.
         if not torch.isfinite(fallback_residual) or fallback_residual > tol:
-            safe = torch.full_like(matrix, float(marginal) / float(n))
-            return safe, {
-                "solver": "projection_failure", "iterations": int(fallback_iterations),
+            uniform_plan = torch.full_like(matrix, float(marginal) / float(n))
+            return uniform_plan, {
+                "solver": "projection_failure",
+                "iterations": int(fallback_iterations),
                 "relative_residual": float((fallback_residual / target).detach().cpu()),
                 "warm_started": warm_started,
                 "active_fraction": float((fallback > 0.0).to(dtype=x.dtype).mean().detach().cpu()),
                 "active_state": (fallback > 0.0).detach(),
             }
         return fallback, {
-            "solver": "fallback", "iterations": int(fallback_iterations),
+            "solver": "fallback",
+            "iterations": int(fallback_iterations),
             "relative_residual": float((fallback_residual / target).detach().cpu()),
             "warm_started": warm_started,
             "active_fraction": float((fallback > 0.0).to(dtype=x.dtype).mean().detach().cpu()),

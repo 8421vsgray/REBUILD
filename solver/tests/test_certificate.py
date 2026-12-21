@@ -2,8 +2,8 @@ import unittest
 
 import torch
 
-from fastnewton import kkt_diagnostics, primal_dual_certificate, project
-from fastnewton.projection import _default_certificate_tolerance
+from solver import kkt_diagnostics, primal_dual_certificate, project
+from solver.projection import _default_certificate_tolerance
 
 
 class CertificateTests(unittest.TestCase):

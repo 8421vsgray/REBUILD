@@ -1,4 +1,4 @@
-"""Preflight the installed FASTNEWTON runtime before validation runs."""
+"""Verify Euclidean projection on the available device."""
 
 from __future__ import annotations
 
@@ -20,35 +20,26 @@ def ensure_import_paths() -> None:
 
 
 def preflight() -> dict[str, object]:
-    """Run a small verified projection using the installed FASTNEWTON package."""
+    """Check a small projection and its optimality certificate."""
     ensure_import_paths()
-    try:
-        import fastnewton
-    except (ImportError, OSError) as error:
-        raise RuntimeError(
-            "FASTNEWTON is not installed; run `python -m pip install -e ./solver/FASTNEWTON`"
-        ) from error
+    import solver
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    candidate = torch.tensor(
-        [[1.0, 0.0], [0.0, 1.0]], device=device, dtype=torch.float32
-    )
-    plan, info = fastnewton.project(
-        candidate, relative_tol=1.0e-3, max_iter=200, return_info=True
-    )
+    candidate = torch.tensor([[1.0, 0.0], [0.0, 1.0]], device=device, dtype=torch.float32)
+    plan, info = solver.project(candidate, relative_tol=1.0e-3, max_iter=200, return_info=True)
     if device.type == "cuda":
         torch.cuda.synchronize(device)
     status = str(info.get("status", "unknown"))
     if status != "verified":
-        raise RuntimeError(f"FASTNEWTON preflight was not verified: {info}")
+        raise RuntimeError(f"Projection check was not verified: {info}")
     marginal = torch.full((2,), 0.5, device=device, dtype=plan.dtype)
     row_error = (plan.sum(dim=1) - marginal).abs().max().item()
     col_error = (plan.sum(dim=0) - marginal).abs().max().item()
     if not torch.isfinite(plan).all().item() or float(plan.min()) < -1.0e-7:
-        raise RuntimeError("FASTNEWTON preflight returned an invalid plan")
+        raise RuntimeError("Projection check returned an invalid plan")
     if max(row_error, col_error) > 1.0e-3:
         raise RuntimeError(
-            f"FASTNEWTON preflight marginal check failed: row={row_error}, col={col_error}"
+            f"Projection check marginal check failed: row={row_error}, col={col_error}"
         )
     return {
         "python": sys.executable,
@@ -57,7 +48,7 @@ def preflight() -> dict[str, object]:
         "torch_cuda": torch.version.cuda,
         "device": str(device),
         "gpu": torch.cuda.get_device_name(device) if device.type == "cuda" else None,
-        "fastnewton_module": str(Path(fastnewton.__file__).resolve()),
+        "solver_module": str(Path(solver.__file__).resolve()),
         "status": status,
         "iterations": info.get("iterations"),
         "row_residual": row_error,

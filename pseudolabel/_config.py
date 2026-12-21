@@ -3,11 +3,9 @@
 from typing import NamedTuple
 
 _DEFAULTS = {
-    "algorithm": "stride_gw",
     "init": "diagonal",
     "prior_gate": {"lock": True, "lockmass": 0.001, "on_projection_failure": True},
     "solver": {
-        "backend": "fastnewton",
         "relative_tol": 0.001,
         "max_iter": 200,
         "warm_start": False,
@@ -50,12 +48,6 @@ def resolve(config):
     legacy = config.get("config_version") == 1
     if config.setdefault("init", _DEFAULTS["init"]) != "diagonal":
         raise ValueError("the current STRIDE configuration requires init=diagonal")
-    if config.setdefault("algorithm", _DEFAULTS["algorithm"]) not in (
-        "stride_gw",
-        "corregen_baseline",
-    ):
-        raise ValueError("unsupported training algorithm")
-
     if not legacy or "prior_gate" in config:
         gate = _mapping(config, "prior_gate", _GATE_ALIASES.values())
         for field in ("enabled", "lock", "on_projection_failure"):
@@ -71,22 +63,17 @@ def resolve(config):
             }
             config["prior_gate"] = {**defaults, **gate}
 
-    solver = config.get("solver", {})
-    if isinstance(solver, dict):
-        if str(solver.get("backend", "")).lower() == "drot":
-            raise ValueError("solver.backend 'drot' has been removed")
-        if {"rho", "eps"}.intersection(solver):
-            raise ValueError("DROT solver fields rho and eps were removed")
     solver = _mapping(config, "solver", ("absolute_tol", "certificate_tol"))
     defaults = _DEFAULTS["solver"].copy()
     if legacy:
         defaults.pop("warm_start")
     solver = {**defaults, **solver}
-    if str(solver["backend"]).lower() != "fastnewton":
-        raise ValueError("solver.backend must be fastnewton")
     for field in ("relative_tol", "absolute_tol", "certificate_tol"):
-        if field in solver and not float(solver[field]) > 0.0:
-            raise ValueError(f"solver.{field} must be positive")
+        if field in solver:
+            value = float(solver[field])
+            if not 0.0 < value < float("inf"):
+                raise ValueError(f"solver.{field} must be positive and finite")
+            solver[field] = value
     if "warm_start" in solver and not isinstance(solver["warm_start"], bool):
         raise ValueError("solver.warm_start must be boolean")
     if type(solver["max_iter"]) is not int or solver["max_iter"] <= 0:
@@ -97,7 +84,7 @@ def resolve(config):
 def compact(config):
     """Keep overrides visible in logs and snapshots without changing runtime state."""
     out = dict(config)
-    if out.get("config_version") == 1 or out.get("algorithm") != _DEFAULTS["algorithm"]:
+    if out.get("config_version") == 1 or "solver" not in out:
         return out
     for key, default in _DEFAULTS.items():
         value = out.get(key)
@@ -112,3 +99,11 @@ def compact(config):
         elif value == default:
             del out[key]
     return out
+
+
+def uses_gw(args):
+    """Archived baseline runs have no GW projection settings."""
+    return (
+        getattr(args, "solver", None) is not None
+        and getattr(args, "algorithm", None) != "corregen_baseline"
+    )

@@ -1,9 +1,0 @@
-*.py[cod]
-__pycache__/
-*.egg-info/
-.pytest_cache/
-.venv/
-dist/
-build/
-experiments/**/*.pt
-experiments/**/*.log
