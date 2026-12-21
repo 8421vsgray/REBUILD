@@ -8,7 +8,7 @@ _DEFAULTS = {
     "solver": {
         "relative_tol": 0.001,
         "max_iter": 200,
-        "warm_start": False,
+        "warm_start": True,
     },
 }
 FIELDS = frozenset(_DEFAULTS)

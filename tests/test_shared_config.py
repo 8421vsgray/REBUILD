@@ -37,17 +37,18 @@ class SharedConfigTests(unittest.TestCase):
                 )
                 self.assertEqual(
                     cfg["solver"],
-                    dict(relative_tol=0.001, max_iter=200, warm_start=False),
+                    dict(relative_tol=0.001, max_iter=200, warm_start=True),
                 )
-                self.assertFalse(projector_from_solver_config(cfg["solver"]).warm_start)
+                self.assertTrue(projector_from_solver_config(cfg["solver"]).warm_start)
                 self.assertFalse(_config.compact(cfg).keys() & _config.FIELDS)
 
     def test_partial_overrides_survive_a_compact_snapshot(self):
-        overrides = dict(solver={"warm_start": True}, prior_gate={"lock": False})
+        overrides = dict(solver={"warm_start": False}, prior_gate={"lock": False})
         first = self.load_with(**overrides)
         other = self.load_with()
-        self.assertTrue(first["solver"]["warm_start"])
-        self.assertFalse(other["solver"]["warm_start"])
+        self.assertFalse(first["solver"]["warm_start"])
+        self.assertFalse(projector_from_solver_config(first["solver"]).warm_start)
+        self.assertTrue(other["solver"]["warm_start"])
         self.assertTrue(other["prior_gate"]["lock"])
         with TemporaryDirectory() as tmp:
             first["output_dir"] = tmp
