@@ -1,4 +1,4 @@
-"""Public API for the extracted FASTNEWTON projector."""
+"""Euclidean projection with primal and dual feasibility diagnostics."""
 
 from __future__ import annotations
 
@@ -6,12 +6,12 @@ from typing import Any
 
 import torch
 
-from ._stride_projection import EuclideanProjector
+from ._semismooth_newton import SemismoothNewtonProjector
 from .diagnostics import primal_dual_certificate
 
 
 class ProjectionFailure(RuntimeError):
-    """Raised when the baseline solver returns an uncertified failure."""
+    """Raised when the solver reports a projection failure."""
 
 
 def _default_certificate_tolerance(size: int, relative_tol: float) -> float:
@@ -28,12 +28,10 @@ def project(
     raise_on_failure: bool = False,
     **solver_options: Any,
 ):
-    """Project a square matrix onto the uniform transport polytope.
+    """Project a square matrix onto nonnegative couplings with marginals 1/n.
 
-    The extracted STRIDE algorithm is used without changing its numerical
-    path.  This wrapper derives the marginal as ``1 / B`` and adds explicit
-    input and failure-state validation.  The operation is intentionally
-    non-differentiable in this first release.
+    Set return_info=True to inspect feasibility and optimality certificates.
+    Projection runs without autograd.
     """
     if not isinstance(matrix, torch.Tensor):
         raise TypeError("matrix must be a torch.Tensor")
@@ -57,7 +55,7 @@ def project(
     )
     if certificate_tolerance <= 0:
         raise ValueError("certificate_tolerance must be positive")
-    transport, info = EuclideanProjector.project(
+    transport, info = SemismoothNewtonProjector.project(
         matrix,
         1.0 / float(n),
         max_iter=max_iter,
@@ -101,14 +99,12 @@ def project(
     info.update(certificate)
     if failed and raise_on_failure:
         raise ProjectionFailure(
-            "FASTNEWTON baseline returned projection_failure; uniform output "
-            "is not reported as a successful projection"
+            "FASTNEWTON failed to compute a feasible projection"
         )
     if return_info:
         return transport, info
     if failed:
         raise ProjectionFailure(
-            "FASTNEWTON baseline returned projection_failure; pass "
-            "return_info=True to inspect the failure state"
+            "FASTNEWTON projection failed. Set return_info=True for diagnostics."
         )
     return transport

@@ -8,12 +8,18 @@ from pathlib import Path
 import time
 
 import torch
-import yaml
 from torch.utils.data import DataLoader
 
+if __package__ in (None, ""):
+    from validation_runtime import ensure_import_paths
+
+    ensure_import_paths()
+
 from dataset_loader import load_dataset
-from model import CorreGenBaselineModel
-from pseudolabel.gw import generate_bidirectional_gw_targets, projector_from_solver_config
+from configuration import load_config_file
+from model import STRIDEModel
+from solver import build_projector
+from pseudolabel.gw import generate_bidirectional_gw_targets
 
 
 def _compact_diagnostics(diagnostics):
@@ -26,8 +32,7 @@ def _compact_diagnostics(diagnostics):
 
 def main():
     config_path = Path("config/scene15.yaml")
-    with config_path.open(encoding="utf-8") as stream:
-        config = yaml.safe_load(stream)
+    config = load_config_file(config_path)
 
     device = torch.device(config["device"])
     args = type("Scene15Args", (), config)()
@@ -37,7 +42,7 @@ def main():
     _, data, *_ = batch
     data = [view.to(device, non_blocking=True) for view in data]
 
-    model = CorreGenBaselineModel(
+    model = STRIDEModel(
         n_views=config["n_views"],
         layer_dims=config["encoder_dim"],
         temperature=config["temperature"],
@@ -50,7 +55,7 @@ def main():
         predictions = [model.cross_view_decoder[i](online[i]) for i in range(2)]
         target_embeddings = [model.target_encoder[i](data[i]) for i in range(2)]
 
-    projector = projector_from_solver_config(config["solver"])
+    projector = build_projector(config["solver"])
     torch.cuda.synchronize(device)
     start = time.perf_counter()
     targets, diagnostics = generate_bidirectional_gw_targets(

@@ -8,12 +8,8 @@ from .projection_interface import (
 )
 
 
-class DykstraEuclideanProjector(TransportProjector):
-    """Independent CPU reference for Euclidean projection onto a transport polytope.
-
-    This test-only implementation provides an independent reference for small
-    problems. It is intentionally simple and is not used by the training path.
-    """
+class DykstraProjector(TransportProjector):
+    """CPU reference projection using Dykstra’s algorithm."""
 
     def __init__(self, max_iterations=10_000, relative_tolerance=1e-8):
         self.max_iterations = max_iterations
@@ -83,3 +79,6 @@ class DykstraEuclideanProjector(TransportProjector):
             diagnostics.col_relative_residual,
         )
         return ProjectionResult(work, diagnostics)
+
+
+DykstraEuclideanProjector = DykstraProjector

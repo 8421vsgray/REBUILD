@@ -1,4 +1,4 @@
-"""FASTNEWTON: extracted GPU Euclidean transport projection."""
+"""GPU Euclidean projection onto the uniform transport polytope."""
 
 from .projection import ProjectionFailure, project
 from .diagnostics import kkt_diagnostics, primal_dual_certificate

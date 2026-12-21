@@ -1,10 +1,4 @@
-"""Independent finite GW pseudo-label generation for REBUILD.
-
-This module is intentionally outside the training model. It consumes source
-and target embeddings, performs finite structural diffusion with a pluggable
-Euclidean transport projector, and returns detached row-stochastic labels.
-The two cross-view directions are solved independently.
-"""
+"""Bidirectional Gromov-Wasserstein refinement of sample correspondences."""
 
 from __future__ import annotations
 
@@ -15,11 +9,11 @@ from typing import Any, Mapping
 import torch
 import torch.nn.functional as F
 
-from solver.projection_interface import TransportProjector, validate_transport_plan
+from solver import TransportProjector, build_projector, validate_transport_plan
 
 
 class GWProjectionFailure(RuntimeError):
-    """Raised when one finite GW projection is not feasible."""
+    """Raised when the GW update cannot supply a feasible plan."""
 
 
 @dataclass(frozen=True)
@@ -77,14 +71,7 @@ def pointwise_gradient(
     source_features: torch.Tensor,
     target_features: torch.Tensor,
 ) -> torch.Tensor:
-    """Return the fixed cross-view cosine-distance gradient.
-
-    This is the pointwise ablation counterpart to gw_gradient. The returned
-    matrix is 1 - cosine_similarity(source_i, target_j) and is therefore the
-    gradient of the linear pointwise matching objective with respect to the
-    transport plan. Features are normalized exactly as in relation_matrix;
-    no transport or model gradients are propagated.
-    """
+    """Cosine distance gradient of the linear matching objective."""
     batch_size = _require_feature_pair(source_features, target_features)
     if source_features.shape[1] != target_features.shape[1]:
         raise ValueError(
@@ -103,7 +90,7 @@ def gw_gradient(
     target_relation: torch.Tensor,
     transport: torch.Tensor,
 ) -> torch.Tensor:
-    """Return the finite STRIDE structural GW gradient."""
+    """Structural gradient for squared-loss Gromov-Wasserstein refinement."""
     if source_relation.ndim != 2 or target_relation.ndim != 2 or transport.ndim != 2:
         raise ValueError("GW relations and transport must be matrices")
     if source_relation.shape[0] != source_relation.shape[1]:
@@ -159,12 +146,7 @@ def generate_gw_targets(
     gw_config: Mapping[str, Any],
     projector: TransportProjector,
 ) -> tuple[torch.Tensor, dict[str, Any]]:
-    """Generate detached GW labels, preserving the last feasible transport.
-
-    On a failed projection step, return the latest transport that passed
-    feasibility validation and expose the failed step in diagnostics. The
-    caller then decides whether its diffusion mass warrants diagonal lock.
-    """
+    """Compute detached targets and retain the last feasible plan on failure."""
     batch_size = _require_feature_pair(source_features, target_features)
     _, steps, step_size, transport_gradient = _validate_gw_config(gw_config)
     if not isinstance(projector, TransportProjector):
@@ -225,8 +207,7 @@ def generate_gw_targets(
             failed_step = step
             failure_reason = "materially_negative_mass"
             break
-        # Backends are allowed a small floating-point feasibility tolerance;
-        # expose mathematically valid nonnegative pseudo-labels downstream.
+        # Clip roundoff within the feasibility tolerance.
         projected_transport = projected_transport.clamp_min(0.0)
         feasibility = validate_transport_plan(
             projected_transport,
@@ -317,14 +298,9 @@ def generate_bidirectional_gw_targets(
     gw_config: Mapping[str, Any],
     projector: TransportProjector,
 ) -> tuple[dict[str, torch.Tensor], dict[str, Any]]:
-    """Generate independent P12 and P21 targets; never force a transpose.
+    """Solve both directions with separate projection states.
 
-    ``predictions`` contains the two online cross-view predictions ``p[0]``
-    and ``p[1]``. ``target_embeddings`` contains the two EMA embeddings
-    ``z_t[0]`` and ``z_t[1]``. The directions intentionally use different
-    source/target pairs:
-
-    ``P12 = GW(p[0], z_t[1])`` and ``P21 = GW(p[1], z_t[0])``.
+    Each online prediction is paired with the other view's EMA embedding.
     """
     if len(predictions) != 2 or len(target_embeddings) != 2:
         raise ValueError("predictions and target_embeddings must each contain two views")
@@ -348,46 +324,4 @@ def generate_bidirectional_gw_targets(
     }
 
 
-def projector_from_solver_config(solver_config: Mapping[str, Any]) -> TransportProjector:
-    """Construct FASTNEWTON with its own explicit solver configuration."""
-    backend = str(solver_config.get("backend", "")).lower()
-    if backend == "drot":
-        raise ValueError(
-            "solver.backend 'drot' has been removed; use 'fastnewton'"
-        )
-    if backend != "fastnewton":
-        raise ValueError("unsupported GW projector backend: {}".format(backend))
-
-    allowed = {
-        "backend",
-        "relative_tol",
-        "max_iter",
-        "absolute_tol",
-        "certificate_tol",
-        "warm_start",
-    }
-    unknown = sorted(set(solver_config).difference(allowed))
-    if unknown:
-        raise ValueError(
-            "Unsupported FASTNEWTON solver field(s): {}".format(
-                ", ".join(unknown)
-            )
-        )
-    required = {"backend", "relative_tol", "max_iter"}
-    missing = sorted(required.difference(solver_config))
-    if missing:
-        raise ValueError("solver config missing: {}".format(", ".join(missing)))
-
-    from solver.fastnewton_adapter import FastNewtonEuclideanProjector
-
-    return FastNewtonEuclideanProjector(
-        relative_tolerance=float(solver_config["relative_tol"]),
-        max_iterations=int(solver_config["max_iter"]),
-        absolute_tolerance=float(solver_config.get("absolute_tol", 1.0e-8)),
-        certificate_tolerance=(
-            None
-            if "certificate_tol" not in solver_config
-            else float(solver_config["certificate_tol"])
-        ),
-        warm_start=solver_config.get("warm_start", True),
-    )
+projector_from_solver_config = build_projector

@@ -1,9 +1,5 @@
-"""Run isolated REBUILD diagonal pretraining and export one fixed feature batch.
+"""Export a fixed Scene15 feature batch after 20 epochs of diagonal supervision."""
 
-This script imports REBUILD's training components without modifying that
-repository or writing checkpoints there.  Its only persistent outputs are the
-FASTNEWTON experiment artifacts under ``RUN_DIR``.
-"""
 
 from __future__ import annotations
 
@@ -16,8 +12,8 @@ from pathlib import Path
 import torch
 
 
-REBUILD = Path("/home/dingyn/code/REBUILD")
-RUN_DIR = Path("/home/dingyn/code/FASTNEWTON/experiments/rebuild_scene15_mr08_e20_s1")
+REBUILD = Path(__file__).resolve().parents[3]
+RUN_DIR = REBUILD / "output" / "benchmarks" / "scene15_mr08_e20_s1"
 
 
 def sha256_tensor(tensor: torch.Tensor) -> str:
@@ -31,18 +27,14 @@ def main() -> None:
     sys.path.insert(0, str(REBUILD))
     from dataset_loader import load_dataset
     from engine_train import train_one_epoch
-    from main_train import build_data_loaders, get_args_parser, load_config_file
-    from model import CorreGenBaselineModel
+    from main_train import build_data_loaders
+    from configuration import parse_training_args, export_settings
+    from model import STRIDEModel
     import utils
 
     RUN_DIR.mkdir(parents=True, exist_ok=True)
 
-    parser = get_args_parser()
-    args = parser.parse_args([])
-    for key, value in load_config_file(str(REBUILD / "config" / "Scene15.yaml")).items():
-        setattr(args, key, value)
-
-    args.dataset = "Scene15"
+    args = parse_training_args(["--config_file", str(REBUILD / "config" / "scene15.yaml")])
     args.data_path = str(REBUILD / "dataset")
     args.output_dir = str(RUN_DIR)
     args.visual_dir = str(RUN_DIR / "visualize")
@@ -76,7 +68,7 @@ def main() -> None:
         dataset_train, dataset_test, args
     )
 
-    model = CorreGenBaselineModel(
+    model = STRIDEModel(
         n_views=args.n_views,
         layer_dims=args.encoder_dim,
         temperature=args.temperature,
@@ -102,8 +94,8 @@ def main() -> None:
     )
     infolist = utils.InfoBuffer(args)
     logger = utils.FileLogger(str(RUN_DIR / "train.log"))
-    logger.write("Isolated REBUILD diagonal pretraining; no checkpoint requested.")
-    logger.write("Arguments: {}".format(args).replace(", ", ",\n"))
+    logger.write("Scene15 diagonal supervision, 20 epochs.")
+    logger.write(json.dumps(export_settings(args), indent=2))
 
     train_state = None
     for epoch in range(args.start_epoch, args.epochs):

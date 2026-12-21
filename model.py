@@ -6,11 +6,13 @@ from ot_torch import Partial_ot, entropic_wasserstein
 
 L2norm = nn.functional.normalize
 
-class CorreGenBaselineModel(torch.nn.Module):
+class STRIDEModel(torch.nn.Module):
+    """Two-view encoder with EMA targets and cross-view predictors."""
+
     def __init__(self, n_views, layer_dims, temperature, n_classes, drop_rate=0.5,
                     beta=0.15, reg=0.05, rho=0.2, target_drop_rate=None,
                     ema_dropout=None):
-        super(CorreGenBaselineModel, self).__init__()
+        super().__init__()
         self.n_views = n_views
         self.n_classes = n_classes
         self.beta = beta
@@ -45,8 +47,8 @@ class CorreGenBaselineModel(torch.nn.Module):
         for param_q, param_k in zip(
             self.online_encoder.parameters(), self.target_encoder.parameters()
         ):
-            param_k.data.copy_(param_q.data)  # initialize
-            param_k.requires_grad = False  # not update by gradient
+            param_k.data.copy_(param_q.data)
+            param_k.requires_grad = False
 
         self.cross_view_decoder = nn.ModuleList(
             [MLP(layer_dims[i][-1], layer_dims[i][-1]) for i in range(n_views)]
@@ -184,12 +186,7 @@ class CorreGenBaselineModel(torch.nn.Module):
         return p
 
     def compute_training_features(self, data, momentum=None, update_target=True):
-        """Compute one training-state feature tuple for STRIDE supervision.
-
-        The target branch stays in the caller's current training mode.  The
-        no-grad context only prevents target features from entering the
-        optimizer graph; it does not disable target Dropout or BatchNorm.
-        """
+        """Return online representations, predictions and detached EMA targets."""
         if update_target:
             if momentum is None:
                 raise ValueError("momentum is required when update_target=True")
@@ -316,7 +313,7 @@ class MaxLikelihoodLoss(nn.Module):
         if target is None:
             target = torch.eye(N).cuda()
         similarity = torch.div(torch.matmul(x_q, x_k.T),self.temperature)
-        similarity = similarity.view(-1)  # 展平为一维
+        similarity = similarity.view(-1)
         similarity = torch.softmax(similarity, dim=0) * N
         similarity = -torch.log(similarity.view(N, N))
         nll_loss = similarity * target
@@ -324,6 +321,5 @@ class MaxLikelihoodLoss(nn.Module):
         return loss
 
 
-# Compatibility symbol for checkpoints or external scripts written against
-# the original CorreGen name. New REBUILD code must use CorreGenBaselineModel.
-OursModel = CorreGenBaselineModel
+# Preserve model imports used by existing checkpoints.
+CorreGenBaselineModel = OursModel = STRIDEModel

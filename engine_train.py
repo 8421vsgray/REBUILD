@@ -2,19 +2,20 @@ import math
 import sys
 from pathlib import Path
 import torch
-from model import CorreGenBaselineModel
+from model import STRIDEModel
+from solver import build_projector
+from pseudolabel._config import diagonal_prior
 from torch.utils.data import DataLoader
-from utils import MetricLogger, SmoothedValue ,InfoBuffer
+from utils import MetricLogger, SmoothedValue, InfoBuffer
 from evaluation import evaluate, update_infoBuffer
 from pseudolabel.gw import (
     GWProjectionFailure,
     generate_bidirectional_gw_targets,
-    projector_from_solver_config,
 )
 
 
 def train_one_epoch(
-    model: CorreGenBaselineModel,
+    model: STRIDEModel,
     data_loader_train: DataLoader,
     data_loader_test: DataLoader,
     optimizer: torch.optim.Optimizer,
@@ -36,31 +37,16 @@ def train_one_epoch(
     training_phase = {"rectify": epoch < args.start_rectify_epoch}
     is_stride_gw = getattr(args, "algorithm", "corregen_baseline") == "stride_gw"
     training_state = {"mmt": args.momentum, "rho": args.rho, "dist": None}
-    prior_gate_config = getattr(args, "prior_gate", None) or {}
-    # The new lock and lockmass fields are explicit controls. The older
-    # enabled and offdiag_tol names remain backward-compatible aliases.
-    prior_gate_enabled = bool(
-        prior_gate_config.get(
-            "lock", prior_gate_config.get("enabled", False)
-        )
-    )
-    prior_gate_offdiag_tol = float(
-        prior_gate_config.get(
-            "lockmass", prior_gate_config.get("offdiag_tol", 1.0e-3)
-        )
-    )
-    prior_gate_on_failure = bool(
-        prior_gate_config.get("on_projection_failure", True)
-    )
+    prior = diagonal_prior(getattr(args, "prior_gate", None))
     epoch_prior_locked = False
     epoch_prior_lock_reason = None
     alignment_diagnostics = _start_alignment_diagnostics(args, epoch)
     if is_stride_gw and projector is None:
-        projector = projector_from_solver_config(args.solver)
+        projector = build_projector(args.solver)
     model.train(True)
     optimizer.zero_grad()
     for data_iter_step, (idx, samples, label1, label2, id1, id2, label_align) in data_loader:
-        #droplast
+        # Skip batches smaller than half the configured training batch.
         if len(idx) < math.ceil(args.batch_size / 2):
             continue
         smooth_epoch = epoch + (data_iter_step + 1) / len(data_loader_train)
@@ -82,7 +68,7 @@ def train_one_epoch(
                 if training_phase["rectify"]:
                     inter_targets = [identity, identity]
                 else:
-                    if prior_gate_enabled and epoch_prior_locked:
+                    if prior.enabled and epoch_prior_locked:
                         inter_targets = [identity, identity]
                         if args.print_this_epoch:
                             metric_logger.update(epoch_prior_lock=1.0)
@@ -103,7 +89,7 @@ def train_one_epoch(
                                     projector,
                                 )
                         except GWProjectionFailure as error:
-                            if prior_gate_enabled and prior_gate_on_failure:
+                            if prior.enabled and prior.fallback_on_failure:
                                 epoch_prior_locked = True
                                 epoch_prior_lock_reason = "projection_failure"
                                 inter_targets = [identity, identity]
@@ -136,10 +122,10 @@ def train_one_epoch(
                                             direction_diagnostics["non_diagonal_mass"],
                                         )
                                     )
-                            if prior_gate_enabled:
+                            if prior.enabled:
                                 if not epoch_prior_locked and min(
                                     p12_offdiag, p21_offdiag
-                                ) <= prior_gate_offdiag_tol:
+                                ) <= prior.minimum_off_diagonal_mass:
                                     epoch_prior_locked = True
                                     epoch_prior_lock_reason = "low_diffusion"
                                     print(
@@ -150,7 +136,7 @@ def train_one_epoch(
                                             epoch_prior_lock_reason,
                                             p12_offdiag,
                                             p21_offdiag,
-                                            prior_gate_offdiag_tol,
+                                            prior.minimum_off_diagonal_mass,
                                         )
                                     )
                             if epoch_prior_locked:

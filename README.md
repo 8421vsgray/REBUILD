@@ -1,67 +1,20 @@
 # REBUILD
 
-**REBUILD — Robust Multi-View Clustering under Noisy Correspondences** is a research codebase for two-view clustering when the sample order differs between views.
-
-This repository contains a CorreGen-derived training pipeline with the STRIDE-style GW supervision path and the standalone FASTNEWTON Euclidean transport projector. The project reports the implementation that is present here; it does not claim to be an official release of a published STRIDE method.
-
-## Method overview
-
-The implemented `stride_gw` training path uses online encoders, EMA target encoders, and cross-view decoders. It starts with diagonal cross-view supervision, then constructs within-view cosine-distance relations from the current training features. A finite number of structural GW updates starts from the uniform diagonal coupling `I / B`; after each update FASTNEWTON projects the candidate onto the uniform transport polytope. The returned coupling is scaled to row-stochastic pseudo-labels and used by the existing cross-view maximum-likelihood loss. The two directions are solved independently.
-
-All five default configurations enable the diagonal prior lock with `prior_gate.lockmass: 0.001`. If either direction has off-diagonal mass at or below this threshold, or if projection fails without a usable transport, training uses diagonal supervision for the rest of the epoch.
-
-The evaluation path extracts target-encoder features, performs the existing cross-view matching and feature concatenation, and reports ACC, NMI, ARI, F-score, and CAR.
-
-## Repository layout
-
-```text
-config/                 Five canonical MR=0.8 experiment configurations
-config/archive/          Older configurations retained for reference
-solver/FASTNEWTON/       Standalone Euclidean transport projection package
-solver/                  REBUILD projector adapter and reference interface
-pseudolabel/gw.py         GW relations, updates, and bidirectional targets
-main_train.py             YAML-driven training entry point
-dataset_loader.py         Dataset selection and mismatch construction
-engine_train.py           Training and evaluation orchestration
-evaluation.py             Clustering and alignment metrics
-tests/                    Unit and lightweight integration tests
-archive/drot_comparison/  Historical comparison records; not a runtime solver
-```
-
-`docs/` is retained in the local project directory and is not part of the public repository tree. Dataset files, checkpoints, and run outputs are not included.
-
-## Requirements
-
-- Python 3.11 (the validated environment used Python 3.11)
-- PyTorch 2.8.0
-- NumPy, SciPy, scikit-learn, PyYAML, and Munkres
-- A CUDA-capable PyTorch installation and NVIDIA GPU for the standard training configurations
-
-FASTNEWTON uses PyTorch and does not require compiling a separate CUDA extension.
+Multi-view clustering under noisy correspondences. STRIDE learns representations from two views and refines their sample correspondences with projected Gromov–Wasserstein (GW) updates.
 
 ## Installation
 
-From the repository root on Linux:
+Use Python 3.11 and a CUDA-enabled PyTorch installation for training. Run the following commands from the repository root.
 
 ```bash
-python3.11 -m venv .venv
-source .venv/bin/activate
-python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
 python -m pip install --no-build-isolation -e ./solver/FASTNEWTON
+python tools/validation_runtime.py
 ```
 
-FASTNEWTON is installed from the checked-in package after the runtime dependencies are available. The no-build-isolation option uses the installed setuptools and avoids a separate build-environment download.
+## Datasets
 
-For the optional CVXPY-based reference tests:
-
-```bash
-python -m pip install -r requirements-test.txt
-```
-
-## Dataset preparation
-
-Place the dataset files at the paths below, or update `data_path` in the selected YAML:
+Place the files at the paths below or pass `--data_path` with the directory containing the selected file. View indices are zero-based and follow the order of the feature arrays in each file.
 
 | Dataset | Expected file | YAML view order and input dimensions |
 |---|---|---|
@@ -71,70 +24,51 @@ Place the dataset files at the paths below, or update `data_path` in the selecte
 | Food101 | `data/umpc_food101.mat` | `[0, 1]`, 768-D then 768-D |
 | Reuters | `dataset/Reuters_dim10.mat` | `[0, 1]`, 10-D then 10-D |
 
-The Handwritten order is based on the two-view matrices in the `Handwritten.mat` file used for these experiments: pixel averages (240 dimensions) followed by Fourier coefficients (76 dimensions). The loader checks configured input dimensions against loaded features. No dataset is distributed with this repository.
-
-## Canonical configurations
-
-Each YAML file directly under `config/` defaults to MR=0.8 and runs five seeds starting at seed 1. The five formal configurations use `solver.backend: fastnewton` and `solver.max_iter: 200`.
-
-| Config | Batch / eval batch | GW steps, step size | Other selected settings |
-|---|---:|---:|---|
-| `config/scene15.yaml` | 512 / 512 | 3, 0.05 | momentum 0.98 |
-| `config/handwritten.yaml` | 2000 / 2000 | 3, 0.01 | dropout 0.3, EMA dropout 0.0 |
-| `config/ccv20.yaml` | 512 / 512 | 5, 0.02 | `standard` normalization, momentum 0.8 |
-| `config/food101.yaml` | 1024 / 1024 | 8, 0.01 | momentum 0.995 |
-| `config/reuters.yaml` | 1024 / 1024 | 4, 0.005 | dropout 0.5, momentum 0.995 |
-
-All five use `prior_gate.lock: true`, `prior_gate.lockmass: 0.001`, and `prior_gate.on_projection_failure: true`. Archived YAML files retain their original settings.
-
-### Historical results
-
-The following final-epoch mean ACC values at MR=0.8 cover seeds 1–5 under the settings listed below. Only Scene15 used the current defaults. Full run logs and checkpoints are not included.
-
-| Dataset | Prior lock threshold in the recorded run | Other differences from current defaults | Mean ACC |
-|---|---:|---|---:|
-| Scene15 | 0.001 | None | 43.30% |
-| Handwritten | Disabled | 8 GW steps, dropout 0.4 | 87.82% |
-| CCV20 | 0.1 | `l2-norm` normalization | 22.31% |
-| Food101 | Disabled | None | 45.01% |
-| Reuters | 0.15 | None | 55.59% |
-
-## Configuration and training
-
-Validate a configuration without starting training:
+## Training
 
 ```bash
-python main_train.py --config_file config/scene15.yaml --validate_config
+# Validate the configuration without starting training
+python main_train.py --config_file scene15.yaml --validate_config
+
+# Train on Scene15 with the default five seeds
+python main_train.py --config_file scene15.yaml
+
+# Run a single seed at 50% mismatch
+python main_train.py --config_file handwritten.yaml --m_ratio 0.5 --seed 1 --num_runs 1
 ```
 
-Run the selected five-seed experiment:
+Each file in [config/](config/) specifies view order, encoder dimensions, optimization parameters and GW refinement settings.
+
+| Configuration | Batch size | GW steps | Step size | EMA momentum |
+|---|---:|---:|---:|---:|
+| [scene15.yaml](config/scene15.yaml) | 512 | 3 | 0.05 | 0.98 |
+| [handwritten.yaml](config/handwritten.yaml) | 2000 | 3 | 0.01 | 0.98 |
+| [ccv20.yaml](config/ccv20.yaml) | 512 | 5 | 0.02 | 0.8 |
+| [food101.yaml](config/food101.yaml) | 1024 | 8 | 0.01 | 0.995 |
+| [reuters.yaml](config/reuters.yaml) | 1024 | 4 | 0.005 | 0.995 |
+
+Explicit command-line arguments take precedence over YAML values. [configuration.py](configuration.py) supplies shared defaults for standard normalization, 200 epochs, a mismatch ratio of 0.8 and seeds 1–5. The evaluation batch size, minimum base learning rate and EMA dropout inherit `batch_size`, `blr` and `drop_rate` unless set explicitly.
+
+The learning rate warmup (`warmup_epochs`) and the initial phase of diagonal supervision (`diagonal_epochs`) each last 20 epochs by default and 30 epochs for Food101. Use `--gw_steps` and `--gw_step_size` to vary refinement without editing a dataset file. Earlier YAML files using `steps` and `step_size` remain supported.
+
+## Correspondence refinement
+
+For each direction, STRIDE initializes a batch coupling at `I / B` and takes projected gradient steps on the structural GW objective. [FASTNEWTON](solver/FASTNEWTON/) projects each update onto nonnegative matrices with row and column sums of `1 / B`. The resulting coupling is scaled by `B` for cross-view supervision.
+
+All five configurations initialize the projection solver independently at each step. If either direction has off-diagonal mass at or below 0.001, or a projection fails without a usable coupling, training uses diagonal supervision for the rest of that epoch. See [the shared transport settings](pseudolabel/_config.py) for the defaults.
+
+## Evaluation and reproducibility
+
+The evaluation pipeline aligns target-encoder features, concatenates the two views and reports ACC, NMI, ARI, F-score and CAR. Each run has a separate output directory containing per-seed logs, configuration snapshots and an aggregate summary. Keep the code revision with the snapshots to reproduce shared solver defaults.
+
+To inspect all resolved dataset and transport settings in Python, use `configuration.load_config_file("config/scene15.yaml")`. [Historical results](archive/results.md) identify settings that differ from the current configurations.
+
+## Tests
 
 ```bash
-python main_train.py --config_file config/scene15.yaml
-```
-
-Replace `scene15.yaml` with `handwritten.yaml`, `ccv20.yaml`, `food101.yaml`, or `reuters.yaml` for the other configurations. `--config_file` accepts a repository-relative path or a path under `config/`.
-
-The YAML is the source of dataset, view order, model dimensions, batch sizes, training schedule, GW parameters, prior-lock settings, and FASTNEWTON tolerances. `ema_dropout` controls only the EMA target encoder; if omitted, it inherits `drop_rate`. An explicit `ema_dropout: 0.0` disables dropout in that branch. The older `target_drop_rate` name remains a deprecated compatibility alias and conflicting values are rejected.
-
-Each invocation creates a timestamped run ID and separate seed directories under the configured output directory. Existing per-run directories are not overwritten. Effective configuration snapshots and training logs are written with the run.
-
-## Evaluation
-
-Evaluation runs as part of training at the intervals configured by the training entry point. It uses the YAML evaluation batch size, which is explicit in all canonical configurations. The loader uses the same mismatch-corrupted views for training and evaluation. The metrics are reported by the existing evaluation implementation; CAR is retained as that implementation defines it.
-
-## Reproducibility
-
-- Five-seed runs use seeds 1–5; individual runs keep their seed-specific output directories.
-- The effective YAML is saved for each run.
-- FASTNEWTON is installed from the version included in this repository; its source provenance is recorded in `solver/FASTNEWTON/vendor/BASELINE_PROVENANCE.md`.
-- Dataset files, checkpoints, and output directories are ignored by Git.
-- The canonical configs select observed experiment settings; they do not imply that every setting was independently optimized.
-
-Run the test suite with:
-
-```bash
+python -m pip install -r requirements-test.txt
 python -m unittest discover -s tests -v
+(cd solver/FASTNEWTON && python -m unittest discover -s tests -v)
 ```
 
 ## Acknowledgements and third-party attribution

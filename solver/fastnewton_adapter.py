@@ -1,4 +1,4 @@
-"""FASTNEWTON adapter for REBUILD's Euclidean transport interface."""
+"""Euclidean projection of square transport plans with FASTNEWTON."""
 
 from __future__ import annotations
 
@@ -37,7 +37,7 @@ def _diagnostics_for_status(
     )
 
 
-class FastNewtonEuclideanProjector(TransportProjector):
+class FastNewtonProjector(TransportProjector):
     """Project uniform square candidates with the installed FASTNEWTON API."""
 
     def __init__(
@@ -74,8 +74,6 @@ class FastNewtonEuclideanProjector(TransportProjector):
         self._active_warm_start = None
         self._last_info: dict[str, Any] = {}
         try:
-            # FASTNEWTON is installed from solver/FASTNEWTON via pyproject.toml.
-            # No source-tree sys.path injection is used here.
             self._backend = importlib.import_module("fastnewton")
         except (ImportError, OSError) as error:
             self._backend_error = error
@@ -209,9 +207,7 @@ class FastNewtonEuclideanProjector(TransportProjector):
                 ),
             )
 
-        # Retain state only after a feasible result when explicitly enabled.
-        # The GW caller resets it between P12 and P21 so the two directions
-        # cannot contaminate one another.
+        # Warm starts are local to one GW direction and batch.
         if self.warm_start:
             self._dual_warm_start = self._clone_state(info.get("dual_state"))
             self._active_warm_start = self._clone_state(info.get("active_state"))
@@ -234,3 +230,6 @@ class FastNewtonEuclideanProjector(TransportProjector):
                 optimality_verified,
             ),
         )
+
+
+FastNewtonEuclideanProjector = FastNewtonProjector

@@ -1,19 +1,22 @@
-# FASTNEWTON (included solver package)
+# FASTNEWTON
 
-FASTNEWTON projects a square matrix onto the uniform transport polytope by solving
+FASTNEWTON uses a semismooth Newton method for Euclidean projection onto the uniform transport polytope.
 
 ```text
-min_T 0.5 * ||T - X||_F^2
-s.t. T >= 0, T 1 = 1/B, T.T 1 = 1/B.
+minimize    0.5 ||T - X||_F^2
+subject to  T >= 0,  T 1 = T^T 1 = (1 / B) 1
 ```
 
-The package is included under `solver/FASTNEWTON` and installed from the REBUILD root with:
+## Installation
+
+Install the project requirements and the solver package from the REBUILD root.
 
 ```bash
-python -m pip install -e ./solver/FASTNEWTON
+python -m pip install -r requirements.txt
+python -m pip install --no-build-isolation -e ./solver/FASTNEWTON
 ```
 
-Minimal use:
+## Projection
 
 ```python
 import torch
@@ -26,8 +29,14 @@ if info.get("status") != "verified":
     raise RuntimeError(f"Projection was not verified: {info}")
 ```
 
-FASTNEWTON reports `verified`, `feasible_only`, or `failed`. Callers that require an optimality certificate should require `status == "verified"`; feasible marginals alone are not an optimality certificate. The public API raises on failure unless diagnostic return is requested.
+## Diagnostics
 
-Install the REBUILD requirements before running tests or training. The optional CVXPY reference tests are declared in `requirements-test.txt`.
+| Status | Meaning |
+|---|---|
+| `verified` | The plan passes feasibility and optimality checks. |
+| `feasible_only` | Marginals and nonnegativity pass the feasibility checks. Optimality is unverified. |
+| `failed` | The solver reports failure or the plan violates feasibility tolerances. |
 
-Source provenance is recorded in `vendor/BASELINE_PROVENANCE.md`. No DROT code or runtime dependency is required by the current REBUILD solver path.
+Use `return_info=True` to inspect the certificate and residuals. Require `verified` when an optimality certificate is needed. The training adapter and the validation routines are exposed through the top-level `solver` package.
+
+See [source provenance](vendor/BASELINE_PROVENANCE.md) for the reference implementation used in regression tests.
