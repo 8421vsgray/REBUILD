@@ -1,4 +1,4 @@
-# Selected completed MR=0.8 configuration; five seeds start at seed 1.
+# Default MR=0.8 configuration. Five seeds start at seed 1.
 dataset: Handwritten
 data_path: dataset
 data_norm: standard
@@ -19,7 +19,7 @@ min_blr: 0.0002
 weight_decay: 0.0
 momentum: 0.98
 temperature: 0.5
-drop_rate: 0.4
+drop_rate: 0.3
 ema_dropout: 0.0
 m_ratio: 0.8
 device: cuda:0
@@ -27,9 +27,13 @@ seed: 1
 num_runs: 5
 output_dir: output
 init: diagonal
-steps: 8
+steps: 3
 step_size: 0.01
 algorithm: stride_gw
+prior_gate:
+  lock: true
+  lockmass: 0.2
+  on_projection_failure: true
 solver:
   backend: fastnewton
   relative_tol: 0.001

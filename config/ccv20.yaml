@@ -1,7 +1,7 @@
-# Selected completed MR=0.8 configuration; five seeds start at seed 1.
+# Default MR=0.8 configuration. Five seeds start at seed 1.
 dataset: CCV20
 data_path: dataset
-data_norm: l2-norm
+data_norm: standard
 view_indices: [1, 2]
 n_views: 2
 n_classes: 20

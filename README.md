@@ -75,17 +75,17 @@ The Handwritten order is based on the two-view matrices in the `Handwritten.mat`
 
 ## Canonical configurations
 
-Each root-level YAML is a recorded MR=0.8 configuration and runs five seeds starting at seed 1. The five formal configurations use `solver.backend: fastnewton` and `solver.max_iter: 200`.
+Each YAML file directly under `config/` defaults to MR=0.8 and runs five seeds starting at seed 1. The five formal configurations use `solver.backend: fastnewton` and `solver.max_iter: 200`.
 
 | Config | Batch / eval batch | GW steps, step size | Other selected settings | Recorded final-epoch mean ACC, seeds 1–5 |
 |---|---:|---:|---|---:|
 | `config/scene15.yaml` | 512 / 512 | 3, 0.05 | momentum 0.98; diagonal prior lock at 0.001 | 43.30% |
-| `config/handwritten.yaml` | 2000 / 2000 | 8, 0.01 | dropout 0.4; EMA dropout 0.0 | 87.82% |
-| `config/ccv20.yaml` | 512 / 512 | 5, 0.02 | momentum 0.8; prior lock mass 0.1 | 22.31% |
+| `config/handwritten.yaml` | 2000 / 2000 | 3, 0.01 | dropout 0.3, EMA dropout 0.0, prior lock mass 0.2 | — |
+| `config/ccv20.yaml` | 512 / 512 | 5, 0.02 | `standard` normalization, momentum 0.8, prior lock mass 0.1 | — |
 | `config/food101.yaml` | 1024 / 1024 | 8, 0.01 | momentum 0.995; no prior lock for MR=0.8 | 45.01% |
 | `config/reuters.yaml` | 1024 / 1024 | 4, 0.005 | dropout 0.5; momentum 0.995; prior lock mass 0.15 | 55.59% |
 
-These figures summarize completed five-seed final-epoch records available during repository cleanup. They are configuration-specific observations, not an exhaustive hyperparameter optimum or a guarantee of identical results on other hardware and software stacks. Full run logs and checkpoints are not included.
+A dash means the current default has no reported five-seed result here. The previous Handwritten configuration (8 steps, dropout 0.4, prior lock disabled) achieved 87.82% mean ACC. The previous CCV20 configuration (`l2-norm`) achieved 22.31%. They are configuration-specific observations, not an exhaustive hyperparameter optimum or a guarantee of identical results on other hardware and software stacks. Full run logs and checkpoints are not included.
 
 The configurations set `m_ratio: 0.8`, `seed: 1`, and `num_runs: 5`; the training entry point runs seeds 1 through 5. The archived YAML files retain older experiment settings and are not the canonical defaults.
 

@@ -32,7 +32,6 @@ algorithm: stride_gw
 prior_gate:
   lock: true
   lockmass: 0.001
-  raw_offdiag_tol: 0.001
   on_projection_failure: true
 solver:
   backend: fastnewton
