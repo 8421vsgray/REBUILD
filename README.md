@@ -70,8 +70,6 @@ python -m unittest discover -s tests -v
 python -m unittest discover -s solver/tests -v
 ```
 
-## Acknowledgements and third-party attribution
+## Acknowledgements
 
-The training and data-loading code descends from [CorreGen](https://github.com/XLearning-SCU/2026-ICLR-CorreGen). The GW training design was reconstructed with reference to [STRIDE](https://github.com/8421vsgray/STRIDE). The [projection implementation](solver/) includes regression tests against the original solver.
-
-See [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) for attribution and licensing status. This repository does not include the datasets.
+The training and data-loading code is adapted from [CorreGen](https://github.com/XLearning-SCU/2026-ICLR-CorreGen).

@@ -34,4 +34,4 @@ Use `return_info=True` to inspect the certificate and residuals. Require `verifi
 
 ## Numerical validation
 
-Run `python -m unittest discover -s solver/tests -v` from the repository root. The suite covers analytic cases, primal and dual feasibility, small convex reference problems and FP64 regression fixtures. The [source attribution](../THIRD_PARTY_NOTICES.md) records the revision used to generate the fixtures.
+Run `python -m unittest discover -s solver/tests -v` from the repository root. The suite covers analytic cases, primal and dual feasibility, small convex reference problems and FP64 regression fixtures.
