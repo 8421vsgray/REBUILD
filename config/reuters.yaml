@@ -1,4 +1,4 @@
-# Selected completed MR=0.8 configuration; five seeds start at seed 1.
+# Default MR=0.8 configuration. Five seeds start at seed 1.
 dataset: Reuters
 data_path: dataset
 data_norm: standard
@@ -31,7 +31,7 @@ step_size: 0.005
 algorithm: stride_gw
 prior_gate:
   lock: true
-  lockmass: 0.15
+  lockmass: 0.001
   on_projection_failure: true
 solver:
   backend: fastnewton

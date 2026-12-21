@@ -1,4 +1,4 @@
-# Selected completed MR=0.8 configuration; five seeds start at seed 1.
+# Default MR=0.8 configuration. Five seeds start at seed 1.
 dataset: Food101
 data_path: data
 data_norm: standard
@@ -29,6 +29,10 @@ init: diagonal
 steps: 8
 step_size: 0.01
 algorithm: stride_gw
+prior_gate:
+  lock: true
+  lockmass: 0.001
+  on_projection_failure: true
 solver:
   backend: fastnewton
   relative_tol: 0.001
