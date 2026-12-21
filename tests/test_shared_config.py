@@ -24,11 +24,13 @@ class SharedConfigTests(unittest.TestCase):
             path.write_text(yaml.safe_dump({**raw, **changes}))
             return load_config_file(path)
 
-    def test_canonical_files_resolve_the_same_transport_settings(self):
+    def test_only_scene15_disables_projection_warm_starts(self):
         for path in CONFIG.glob("*.yaml"):
             with self.subTest(config=path.name):
                 raw = yaml.safe_load(path.read_text())
-                self.assertFalse(raw.keys() & _config.FIELDS)
+                warm_start = path.stem != "scene15"
+                overrides = {} if warm_start else {"solver": {"warm_start": False}}
+                self.assertEqual({k: raw[k] for k in raw.keys() & _config.FIELDS}, overrides)
                 cfg = load_config_file(path)
                 self.assertNotIn("algorithm", cfg)
                 self.assertEqual(cfg["init"], "diagonal")
@@ -37,15 +39,19 @@ class SharedConfigTests(unittest.TestCase):
                 )
                 self.assertEqual(
                     cfg["solver"],
-                    dict(relative_tol=0.001, max_iter=200, warm_start=True),
+                    dict(relative_tol=0.001, max_iter=200, warm_start=warm_start),
                 )
-                self.assertTrue(projector_from_solver_config(cfg["solver"]).warm_start)
-                self.assertFalse(_config.compact(cfg).keys() & _config.FIELDS)
+                projector = projector_from_solver_config(cfg["solver"])
+                self.assertIs(projector.warm_start, warm_start)
+                compact = _config.compact(cfg)
+                self.assertEqual({k: compact[k] for k in compact.keys() & _config.FIELDS}, overrides)
+                if not warm_start:
+                    self.assertEqual((cfg["warmup_epochs"], cfg["diagonal_epochs"]), (20, 20))
 
     def test_partial_overrides_survive_a_compact_snapshot(self):
         overrides = dict(solver={"warm_start": False}, prior_gate={"lock": False})
         first = self.load_with(**overrides)
-        other = self.load_with()
+        other = self.load_with(solver={})
         self.assertFalse(first["solver"]["warm_start"])
         self.assertFalse(projector_from_solver_config(first["solver"]).warm_start)
         self.assertTrue(other["solver"]["warm_start"])

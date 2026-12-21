@@ -15,3 +15,5 @@ momentum: 0.98
 # GW refinement
 gw_steps: 3
 gw_step_size: 0.05
+solver:
+  warm_start: false

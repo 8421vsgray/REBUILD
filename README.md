@@ -54,7 +54,7 @@ The learning rate warmup (`warmup_epochs`) and the initial phase of diagonal sup
 
 For each direction, STRIDE initializes a batch coupling at `I / B` and takes projected gradient steps on the structural GW objective. The [semismooth Newton solver](solver/) projects each update onto nonnegative matrices with row and column sums of `1 / B`. The resulting coupling is scaled by `B` for cross-view supervision.
 
-All five datasets use warm starts for Euclidean projection. Within each direction, the solver reuses the dual variables and active set from the preceding GW step when available. It resets this state between directions and batches.
+Scene15 starts each Euclidean projection from scratch (`solver.warm_start: false`). On Handwritten, CCV20, Food101 and Reuters, the solver reuses the dual variables and active set from the preceding GW step when available. It resets this state between directions and batches.
 
 If either direction has off-diagonal mass at or below 0.001, or a projection fails without a usable coupling, training uses diagonal supervision for the rest of that epoch. See [the shared transport settings](pseudolabel/_config.py) for the defaults.
 
